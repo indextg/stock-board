@@ -375,6 +375,15 @@ main { display: flex; gap: 16px; padding: 16px 22px; align-items: flex-start; }
         <button type="button" class="btn-sec" id="ntfTestBtn" style="margin-top:8px;">🔔 测试推送</button>
         <div class="form-hint">通知由本地服务转发到钉钉机器人，每类事件触发后 30 分钟内不重复推送。机器人需在「安全设置」选择「加签」并粘贴 Secret，或选择「自定义关键词」填「行情」。</div>
       </div>
+      <div class="form-row" style="border-top:1px solid var(--border);padding-top:14px;margin-top:6px;">
+        <label style="font-weight:700;">💾 数据备份与迁移</label>
+        <div class="preset-row" style="margin-top:6px;">
+          <button type="button" class="btn-sec" id="exportBtn">📤 导出备份</button>
+          <button type="button" class="btn-sec" id="importBtn">📥 导入备份</button>
+        </div>
+        <input type="file" id="importFile" accept="application/json,.json" style="display:none;">
+        <div class="form-hint">导出为 .json 文件，含自选、持仓、钉钉通知、大模型配置；导入后自动刷新页面恢复。备份含 API Key 明文，请妥善保管。</div>
+      </div>
       <div id="llmTestMsg" class="form-hint" style="min-height:18px;font-weight:600;"></div>
     </div>
     <div class="modal-foot">
@@ -2407,6 +2416,12 @@ function initAdvisorUI() {
     $('llmTestMsg').textContent = '已清除本地保存的 API Key（本地多因子量化仪表盘仍可正常使用）。';
   });
 
+  $('exportBtn').addEventListener('click', exportData);
+  $('importBtn').addEventListener('click', function() { $('importFile').click(); });
+  $('importFile').addEventListener('change', function(e) {
+    if (e.target.files && e.target.files[0]) importData(e.target.files[0]);
+    e.target.value = '';
+  });
   $('ntfTestBtn').addEventListener('click', async function() {
     readNotifyInputs();
     saveNotifyConfig();
@@ -2625,6 +2640,46 @@ async function monitorPositions() {
       }
     } catch(e) {}
   }
+}
+
+/* ===== 数据备份导出/导入 ===== */
+function exportData() {
+  var data = {
+    version: 1,
+    exported_at: new Date().toISOString(),
+    watchlist: JSON.parse(localStorage.getItem(LS_KEY) || '[]'),
+    watchlist_open: JSON.parse(localStorage.getItem(OPEN_KEY) || '[]'),
+    positions: JSON.parse(localStorage.getItem(POS_KEY) || '[]'),
+    notify: JSON.parse(localStorage.getItem(NOTIFY_KEY) || 'null'),
+    llm: JSON.parse(localStorage.getItem(LLM_LS_KEY) || 'null')
+  };
+  var blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  var url = URL.createObjectURL(blob);
+  var a = document.createElement('a');
+  a.href = url;
+  a.download = '自选股备份_' + new Date().toISOString().slice(0, 10) + '.json';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+function importData(file) {
+  var reader = new FileReader();
+  reader.onload = function(e) {
+    try {
+      var data = JSON.parse(e.target.result);
+      if (typeof data !== 'object' || data === null) throw new Error('bad');
+      if (Array.isArray(data.watchlist)) localStorage.setItem(LS_KEY, JSON.stringify(data.watchlist));
+      if (Array.isArray(data.watchlist_open)) localStorage.setItem(OPEN_KEY, JSON.stringify(data.watchlist_open));
+      if (Array.isArray(data.positions)) localStorage.setItem(POS_KEY, JSON.stringify(data.positions));
+      if (data.notify && typeof data.notify === 'object') localStorage.setItem(NOTIFY_KEY, JSON.stringify(data.notify));
+      if (data.llm && typeof data.llm === 'object') localStorage.setItem(LLM_LS_KEY, JSON.stringify(data.llm));
+      location.reload();
+    } catch(err) {
+      alert('导入失败：文件格式不正确，请选择之前导出的备份文件');
+    }
+  };
+  reader.readAsText(file);
 }
 
 /* ===== 轮询 ===== */
