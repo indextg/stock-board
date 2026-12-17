@@ -371,6 +371,7 @@ main { display: flex; gap: 16px; padding: 16px 22px; align-items: flex-start; }
           <label style="font-weight:400;display:flex;align-items:center;gap:4px;"><input type="checkbox" id="ntfEv_stop" checked> 止损位</label>
           <label style="font-weight:400;display:flex;align-items:center;gap:4px;"><input type="checkbox" id="ntfEv_target" checked> 止盈目标</label>
           <label style="font-weight:400;display:flex;align-items:center;gap:4px;"><input type="checkbox" id="ntfEv_t" checked> 做T区间</label>
+          <label style="font-weight:400;display:flex;align-items:center;gap:4px;"><input type="checkbox" id="ntfDaily" checked> 每日收盘日报</label>
         </div>
         <button type="button" class="btn-sec" id="ntfTestBtn" style="margin-top:8px;">🔔 测试推送</button>
         <div class="form-hint">通知由本地服务转发到钉钉机器人，每类事件触发后 30 分钟内不重复推送。机器人需在「安全设置」选择「加签」并粘贴 Secret，或选择「自定义关键词」填「行情」。</div>
@@ -446,7 +447,7 @@ var POS_KEY = 'positions_v1';
 var posPending = null, posSearchSeq = 0, posSearchTimer = null;
 var quoteTimer = null, chartTimer = null, goldTimer = null, searchTimer = null, searchSeq = 0, tick = 0;
 var usdtCache = { ts: 0, price: null, pct: null };
-var notifyConfig = { enabled: false, webhook: '', secret: '', events: { sniper: true, stop: true, target: true, t: true } };
+var notifyConfig = { enabled: false, webhook: '', secret: '', daily: true, events: { sniper: true, stop: true, target: true, t: true } };
 var NOTIFY_KEY = 'notify_config_v1';
 var posLevels = {};
 var notifyFired = {};
@@ -2573,6 +2574,7 @@ function loadNotifyConfig() {
       notifyConfig.enabled = !!s.enabled;
       notifyConfig.webhook = s.webhook || '';
       notifyConfig.secret = s.secret || '';
+      notifyConfig.daily = s.daily !== false;
       if (s.events) notifyConfig.events = { sniper: !!s.events.sniper, stop: !!s.events.stop, target: !!s.events.target, t: !!s.events.t };
     }
   } catch(e) {}
@@ -2582,12 +2584,14 @@ function syncNotifyInputs() {
   $('ntfEnable').checked = !!notifyConfig.enabled;
   $('ntfWebhook').value = notifyConfig.webhook || '';
   $('ntfSecret').value = notifyConfig.secret || '';
+  $('ntfDaily').checked = !!notifyConfig.daily;
   ['sniper','stop','target','t'].forEach(function(k){ $('ntfEv_' + k).checked = !!notifyConfig.events[k]; });
 }
 function readNotifyInputs() {
   notifyConfig.enabled = !!$('ntfEnable').checked;
   notifyConfig.webhook = $('ntfWebhook').value.trim();
   notifyConfig.secret = $('ntfSecret').value.trim();
+  notifyConfig.daily = !!$('ntfDaily').checked;
   ['sniper','stop','target','t'].forEach(function(k){ notifyConfig.events[k] = !!$('ntfEv_' + k).checked; });
 }
 async function postNotify(title, text) {
@@ -2627,7 +2631,50 @@ function notifyCheckLevels(code, p, lv) {
     break;
   }
 }
+function isTradingTime(d) {
+  d = d || new Date();
+  var day = d.getDay();
+  if (day === 0 || day === 6) return false;
+  var m = d.getHours() * 60 + d.getMinutes();
+  return (m >= 570 && m < 690) || (m >= 780 && m < 900);
+}
+var dailyReportSent = {};
+function maybeSendDailyReport() {
+  var now = new Date();
+  if (now.getDay() === 0 || now.getDay() === 6) return;
+  if (now.getHours() !== 15 || now.getMinutes() < 5) return;
+  var key = now.getFullYear() + '-' + (now.getMonth() + 1) + '-' + now.getDate();
+  if (dailyReportSent[key]) return;
+  dailyReportSent[key] = true;
+  sendDailyReport();
+}
+async function sendDailyReport() {
+  if (!notifyConfig.enabled || !notifyConfig.webhook || !notifyConfig.daily || !positions.length) return;
+  var totals = posTotals();
+  var lines = [];
+  for (var i = 0; i < positions.length; i++) {
+    var p = positions[i];
+    var q = quotes[p.code];
+    var price = q && q.price;
+    var pnl = price != null ? (price - p.cost) * p.shares : null;
+    var pnlPct = price != null ? (price - p.cost) / p.cost * 100 : null;
+    var lv = posLevels[p.code];
+    var pnlTxt = pnl != null ? (pnl > 0 ? '+' : '') + pnl.toFixed(2) + '（' + (pnlPct > 0 ? '+' : '') + pnlPct.toFixed(2) + '%）' : '--';
+    var s = '- **' + p.name + '**（' + p.code6 + '）：现价 ' + (price != null ? price.toFixed(2) : '--') + '，盈亏 ' + pnlTxt;
+    if (lv) s += '，止损 ' + lv.stopLoss.toFixed(2) + '，目标 ' + lv.target.toFixed(2) + '，狙击 ' + lv.sniper.toFixed(2);
+    lines.push(s);
+  }
+  var totalTxt = totals.pnl != null ? (totals.pnl > 0 ? '+' : '') + totals.pnl.toFixed(2) + '（' + (totals.pnlPct > 0 ? '+' : '') + totals.pnlPct.toFixed(2) + '%）' : '--';
+  var text = '### 📊 持仓收盘日报\n\n' +
+    '- **总市值**：' + (totals.value != null ? totals.value.toFixed(2) : '--') + '\n' +
+    '- **累计盈亏**：' + totalTxt + '\n' +
+    '- **今日盈亏**：' + fmtSigned(totals.dayPnl, 2) + '（' + fmtSigned(totals.dayPnlPct, 2, '%') + '）\n\n' +
+    lines.join('\n');
+  await postNotify('持仓收盘日报', text);
+}
 async function monitorPositions() {
+  maybeSendDailyReport();
+  if (!isTradingTime()) return;
   if (!notifyConfig.enabled || !notifyConfig.webhook || !positions.length) return;
   for (var i = 0; i < positions.length; i++) {
     var p = positions[i];
