@@ -230,6 +230,25 @@ main { display: flex; gap: 16px; padding: 16px 22px; align-items: flex-start; }
 .pf-table tr:hover td { background: #f7f9fe; cursor: pointer; }
 .act-badge { display: inline-block; padding: 2px 7px; border-radius: 4px; font-size: 11.5px; font-weight: 600; white-space: nowrap; }
 
+/* 市场概览 */
+.mkt-tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--border); padding-bottom: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+.mkt-tab { border: none; background: none; color: var(--muted); font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 6px; cursor: pointer; }
+.mkt-tab:hover { background: #eef1f6; color: var(--text); }
+.mkt-tab.active { background: #eef3ff; color: var(--accent); }
+.mkt-content { max-height: 60vh; overflow: auto; }
+.mkt-table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+.mkt-table th { position: sticky; top: 0; background: #f4f6fa; text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); color: #525a68; font-weight: 600; white-space: nowrap; z-index: 1; }
+.mkt-table td { padding: 7px 8px; border-bottom: 1px solid #eff1f6; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.mkt-table tr:hover td { background: #f7f9fe; }
+.mkt-table .up { color: var(--up); }
+.mkt-table .down { color: var(--down); }
+.mkt-note { font-size: 11.5px; color: var(--muted); margin-top: 8px; }
+.fund-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+.fund-card { background: #f8f9fc; border: 1px solid var(--border); border-radius: 8px; padding: 10px 12px; }
+.fund-card .fc-head { font-weight: 700; font-size: 12.5px; margin-bottom: 6px; color: #434a57; }
+.fund-row { display: flex; justify-content: space-between; font-size: 12px; padding: 3px 0; color: #525a68; }
+.fund-row b { font-variant-numeric: tabular-nums; }
+
 .foot { color: var(--muted); font-size: 12px; text-align: center; padding: 12px 0 4px; }
 
 @media (max-width: 920px) {
@@ -255,6 +274,7 @@ main { display: flex; gap: 16px; padding: 16px 22px; align-items: flex-start; }
     <div id="searchDropdown"></div>
   </div>
   <div class="hdr-tools">
+    <button class="ai-cfg-btn" id="openMarketBtn" title="市场概览：涨停池、跌停池、炸板池、龙虎榜（同花顺官方数据）">📊 市场</button>
     <span class="ak-badge" id="akBadge" title="后端 AKShare 量化与舆情引擎已启用">AKShare增强</span>
     <button class="ai-cfg-btn" id="openAiCfgBtn" title="配置大模型 API（未配置也可使用本地多因子量化策略）">
       <span class="ai-dot" id="aiStatusDot"></span>⚙️ AI配置
@@ -391,6 +411,28 @@ main { display: flex; gap: 16px; padding: 16px 22px; align-items: flex-start; }
       <button type="button" class="btn-sec" id="llmClearBtn">清除密钥</button>
       <button type="button" class="btn-sec" id="llmTestBtn">🔌 测试连接</button>
       <button type="button" class="btn-pri" id="llmSaveBtn">💾 保存配置</button>
+    </div>
+  </div>
+</div>
+
+<!-- 市场概览弹窗（同花顺官方数据） -->
+<div class="modal-mask" id="marketModal">
+  <div class="modal-box wide">
+    <div class="modal-head">
+      <span>📊 市场概览 · 同花顺官方数据</span>
+      <button class="modal-close" data-close="marketModal">×</button>
+    </div>
+    <div class="modal-body" id="mktBody">
+      <div class="mkt-tabs">
+        <button class="mkt-tab active" data-mtab="limitup">涨停池</button>
+        <button class="mkt-tab" data-mtab="limitdown">跌停池</button>
+        <button class="mkt-tab" data-mtab="break">炸板池</button>
+        <button class="mkt-tab" data-mtab="lhb">龙虎榜</button>
+      </div>
+      <div class="mkt-content" id="mktContent"><div class="adv-loading" style="padding:20px;text-align:center">加载中…</div></div>
+    </div>
+    <div class="modal-foot">
+      <button type="button" class="btn-sec" id="mktRefreshBtn">🔄 刷新</button>
     </div>
   </div>
 </div>
@@ -765,6 +807,206 @@ async function loadKline(code, period) {
       updateCardHeader(code);
     }
   } catch(e) { /* 忽略瞬时错误 */ }
+}
+
+/* ===== 同花顺市场数据（估值 / 财报 / 竞价 / 涨停池 / 龙虎榜） ===== */
+async function hxGet(subpath) {
+  try {
+    var resp = await fetch('/api/hx' + subpath, { cache: 'no-store' });
+    if (!resp.ok) return null;
+    var j = await resp.json();
+    if (j && j.code === 0 && j.data) return j.data;
+    return null;
+  } catch(e) { return null; }
+}
+function fmtPctVal(v) { return (v == null || !isFinite(v)) ? '--' : (v > 0 ? '+' : '') + v.toFixed(2) + '%'; }
+function fmtMoneyYuan(v) { if (v == null || !isFinite(v)) return '--'; return Math.abs(v) >= 1e8 ? (v/1e8).toFixed(2) + '亿' : (Math.abs(v) >= 1e4 ? (v/1e4).toFixed(1) + '万' : v.toFixed(0) + '元'); }
+
+var mktTab = 'limitup';
+var mktCache = {};
+async function loadMarket() {
+  var el = $('mktContent');
+  if (!el) return;
+  el.innerHTML = '<div class="adv-loading" style="padding:20px;text-align:center">加载中…</div>';
+  var key = mktTab;
+  if (mktCache[key]) { renderMarket(el, key, mktCache[key]); return; }
+  var data = null;
+  if (key === 'lhb') {
+    data = await hxGet('/a-share/special-data/dragon-tiger-list?board_type=all');
+  } else {
+    var pool = key === 'limitup' ? 'limit-up' : key === 'limitdown' ? 'limit-down' : 'limit-break';
+    var sort = key === 'limitup' ? 'continue_day_cnt' : 'price_change_ratio_pct';
+    data = await hxGet('/a-share/special-data/' + pool + '-pool?page=1&size=200&sort_field=' + sort + '&sort_dir=desc');
+  }
+  if (!data) { el.innerHTML = '<div class="mkt-note">同花顺数据不可用（需在 start.py 同目录配置 hx_key.txt，或设置 HITHINK_FINANCE_API_KEY）。</div>'; return; }
+  mktCache[key] = data;
+  renderMarket(el, key, data);
+}
+function renderMarket(el, key, data) {
+  var html = '';
+  if (key === 'lhb') {
+    var rows = (data.stock_items || []).slice(0, 100);
+    if (!rows.length) { el.innerHTML = '<div class="mkt-note">暂无龙虎榜数据（非交易日或数据未生成）。</div>'; return; }
+    html = '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>净买入</th><th>净买占比</th><th>人气</th><th>机构净买</th><th>上榜原因</th></tr></thead><tbody>';
+    rows.forEach(function(it) {
+      html += '<tr><td><b>' + esc(it.name) + '</b> <span style="color:var(--muted)">' + esc(it.ticker) + '</span></td>' +
+        '<td class="' + (it.change >= 0 ? 'up' : 'down') + '">' + (it.change * 100).toFixed(2) + '%</td>' +
+        '<td>' + fmtMoneyYuan(it.net_value) + '</td>' +
+        '<td>' + (it.net_rate != null ? (it.net_rate * 100).toFixed(2) + '%' : '--') + '</td>' +
+        '<td>' + (it.hot_rank || '--') + '</td>' +
+        '<td>' + fmtMoneyYuan(it.org_net_value) + '</td>' +
+        '<td style="white-space:normal;max-width:260px">' + esc(it.limit_reason || '') + '</td></tr>';
+    });
+    html += '</tbody></table><div class="mkt-note">交易日 ' + esc(data.trade_date || '') + ' · 共 ' + (data.stock_count || rows.length) + ' 只上榜</div>';
+  } else if (key === 'limitup') {
+    var items = data.item || [];
+    if (!items.length) { el.innerHTML = '<div class="mkt-note">暂无涨停数据（非交易日或数据未生成）。</div>'; return; }
+    html = '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>连板</th><th>涨停时间</th><th>封单额</th><th>涨停原因</th></tr></thead><tbody>';
+    items.forEach(function(it) {
+      html += '<tr><td><b>' + esc(it.name) + '</b> <span style="color:var(--muted)">' + esc(it.ticker) + '</span></td>' +
+        '<td class="up">' + (it.price_change_ratio_pct != null ? it.price_change_ratio_pct.toFixed(2) + '%' : '--') + '</td>' +
+        '<td>' + esc(it.continue_day_text || '首板') + '</td>' +
+        '<td>' + esc(it.limit_up_time || '--') + '</td>' +
+        '<td>' + fmtMoneyYuan(it.seal_money) + '</td>' +
+        '<td style="white-space:normal;max-width:260px">' + esc(it.limit_up_reason || '') + '</td></tr>';
+    });
+    html += '</tbody></table><div class="mkt-note">共 ' + ((data.pagination && data.pagination.total) || items.length) + ' 只涨停 · 按连板数排序</div>';
+  } else if (key === 'limitdown') {
+    var items = data.item || [];
+    if (!items.length) { el.innerHTML = '<div class="mkt-note">暂无跌停数据（非交易日或数据未生成）。</div>'; return; }
+    html = '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>首次跌停</th><th>最后跌停</th><th>换手率</th></tr></thead><tbody>';
+    items.forEach(function(it) {
+      html += '<tr><td><b>' + esc(it.name) + '</b> <span style="color:var(--muted)">' + esc(it.ticker) + '</span></td>' +
+        '<td class="down">' + (it.price_change_ratio_pct != null ? it.price_change_ratio_pct.toFixed(2) + '%' : '--') + '</td>' +
+        '<td>' + esc(it.first_limit_time || '--') + '</td>' +
+        '<td>' + esc(it.last_limit_time || '--') + '</td>' +
+        '<td>' + (it.turnover_ratio_pct != null ? it.turnover_ratio_pct.toFixed(2) + '%' : '--') + '</td></tr>';
+    });
+    html += '</tbody></table><div class="mkt-note">共 ' + ((data.pagination && data.pagination.total) || items.length) + ' 只跌停</div>';
+  } else if (key === 'break') {
+    var items = data.item || [];
+    if (!items.length) { el.innerHTML = '<div class="mkt-note">暂无炸板数据（非交易日或数据未生成）。</div>'; return; }
+    html = '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>开板次数</th><th>换手率</th><th>成交额</th></tr></thead><tbody>';
+    items.forEach(function(it) {
+      html += '<tr><td><b>' + esc(it.name) + '</b> <span style="color:var(--muted)">' + esc(it.ticker) + '</span></td>' +
+        '<td class="' + (it.price_change_ratio_pct >= 0 ? 'up' : 'down') + '">' + (it.price_change_ratio_pct != null ? it.price_change_ratio_pct.toFixed(2) + '%' : '--') + '</td>' +
+        '<td>' + it.open_times + '</td>' +
+        '<td>' + (it.turnover_ratio_pct != null ? it.turnover_ratio_pct.toFixed(2) + '%' : '--') + '</td>' +
+        '<td>' + fmtMoneyYuan(it.turnover) + '</td></tr>';
+    });
+    html += '</tbody></table><div class="mkt-note">共 ' + ((data.pagination && data.pagination.total) || items.length) + ' 只炸板</div>';
+  }
+  el.innerHTML = html;
+}
+function openMarket() {
+  $('marketModal').classList.add('show');
+  loadMarket();
+}
+
+/* ===== 个股基本面（估值 / 财报 / 竞价 / 龙虎榜） ===== */
+var FIN_LABEL = {
+  total_assets_growth_ratio: '总资产增长率', net_profit_yoy_growth_ratio: '净利润同比增长',
+  parent_holder_net_profit_yoy_growth_ratio: '净利润同比增长', calculate_parent_holder_net_profit_yoy_growth_ratio: '净利润同比增长',
+  calculate_total_assets_growth_ratio: '总资产增长率', calculate_net_profit_yoy_growth_ratio: '净利润同比增长',
+  operating_income_yoy_growth_ratio: '营收同比增长', operating_profit_yoy_growth_ratio: '营业利润同比增长',
+  calculate_operating_income_yoy_growth_ratio: '营收同比增长', calculate_operating_profit_yoy_growth_ratio: '营业利润同比增长',
+  sale_gross_margin: '销售毛利率', sale_net_interest_ratio: '销售净利率', total_assets_net_ratio: '总资产收益率',
+  index_deduct_weighted_avg_roe: '扣非加权ROE', index_weighted_avg_roe: '净资产收益率ROE',
+  current_ratio: '流动比率', quick_ratio: '速动比率', assets_debt_ratio: '资产负债率', cash_ratio: '现金比率', earned_interest_multiple: '已获利息倍数',
+  long_term_debt_equity_ratio: '长期负债权益比', total_assets_turnover_ratio: '总资产周转率', inventory_turnover_ratio: '存货周转率',
+  current_assets_turnover_ratio: '流动资产周转率', receive_account_turnover_ratio: '应收账款周转率',
+  cash_operating_index: '现金营运指数', operating_cash_flow_net_divide_income: '销售现金比率',
+  net_profit_cash_content: '净利润现金含量', operating_cash_net_yoy_growth_ratio: '现金流净额增长', cash_meet_invest_ratio: '现金满足投资比率'
+};
+function fmtVal(v) { return (v == null || !isFinite(v)) ? '--' : (+v).toFixed(2); }
+function finLabel(id) {
+  return FIN_LABEL[id] || FIN_LABEL[id.replace(/^calculate_/, '')] || id;
+}
+function fmtFinVal(id, v) {
+  if (v == null || v === '') return '--';
+  var n = parseFloat(v);
+  if (!isFinite(n)) return esc(v);
+  var s = String(id);
+  if (/growth_ratio|margin|interest_ratio|roe|assets_net_ratio|debt_ratio|cash_ratio|cash_content|divide_income|meet_invest_ratio/.test(s)) return n.toFixed(2) + '%';
+  if (/turnover_ratio/.test(s)) return n.toFixed(2) + '次';
+  if (/earned_interest_multiple/.test(s)) return n.toFixed(2) + '倍';
+  return n.toFixed(2);
+}
+function latestReport() {
+  var now = new Date(), y = now.getFullYear(), m = now.getMonth() + 1;
+  if (m >= 10) return y + '-3';
+  if (m >= 8) return y + '-2';
+  if (m >= 4) return y + '-1';
+  return (y - 1) + '-4';
+}
+var fundCache = {};
+async function renderFundTab(code, container) {
+  container.innerHTML = '<div class="adv-loading">正在加载估值、财报、竞价与龙虎榜（同花顺官方数据）…</div>';
+  var thscode = toThscode(code);
+  var d = fundCache[code];
+  if (!d) {
+    var results = await Promise.all([
+      hxGet('/a-share/valuations/snapshot?thscodes=' + thscode),
+      hxGet('/a-share/auction/snapshot?thscodes=' + thscode + '&stage=final'),
+      hxGet('/a-share/special-data/dragon-tiger-list?board_type=all'),
+      hxGet('/a-share/financials/indicators?thscode=' + thscode + '&report=' + latestReport())
+    ]);
+    d = { val: results[0], auc: results[1], lhb: results[2], fin: results[3] };
+    fundCache[code] = d;
+  }
+  container.innerHTML = renderFundHtml(code, d);
+}
+function renderFundHtml(code, d) {
+  var html = '', v = d.val && d.val.item && d.val.item[0], a = d.auc && d.auc.item && d.auc.item[0];
+  html += '<div class="fund-grid">';
+  html += '<div class="fund-card"><div class="fc-head">📊 估值快照</div>';
+  if (v) {
+    html += '<div class="fund-row"><span>市盈率 TTM</span><b>' + fmtVal(v.pe_ttm) + '</b></div>';
+    html += '<div class="fund-row"><span>市盈率 MRQ</span><b>' + fmtVal(v.pe_mrq) + '</b></div>';
+    html += '<div class="fund-row"><span>市净率 PB</span><b>' + fmtVal(v.pb_mrq) + '</b></div>';
+    html += '<div class="fund-row"><span>市销率 PS</span><b>' + fmtVal(v.ps_ttm) + '</b></div>';
+    html += '<div class="fund-row"><span>市现率 PCF</span><b>' + fmtVal(v.pcf_ttm) + '</b></div>';
+  } else { html += '<div class="fund-row"><span>估值</span><b>--</b></div>'; }
+  html += '</div>';
+  html += '<div class="fund-card"><div class="fc-head">🔔 集合竞价</div>';
+  if (a) {
+    html += '<div class="fund-row"><span>竞价价</span><b>' + fmtVal(a.auction_price) + '</b></div>';
+    html += '<div class="fund-row"><span>竞价涨跌幅</span><b>' + fmtPctVal(a.auction_pct) + '</b></div>';
+    html += '<div class="fund-row"><span>竞价量比</span><b>' + fmtVal(a.auction_volume_ratio) + '</b></div>';
+    html += '<div class="fund-row"><span>相对昨日量比</span><b>' + fmtVal(a.auction_yesterday_ratio_pct) + '%</b></div>';
+    html += '<div class="fund-row"><span>竞价成交额</span><b>' + fmtMoneyYuan(a.auction_amount) + '</b></div>';
+  } else { html += '<div class="fund-row"><span>竞价</span><b>--</b></div>'; }
+  html += '</div></div>';
+  if (d.fin && d.fin.abilities && d.fin.abilities.length) {
+    var abNames = { growth: '成长能力', profitability: '盈利能力', solvency: '偿债能力', operation: '营运能力', 'cash-flow': '现金流能力' };
+    var abIcons = { growth: '📈', profitability: '💰', solvency: '🛡️', operation: '⚙️', 'cash-flow': '💧' };
+    html += '<div class="fund-grid" style="margin-top:8px">';
+    d.fin.abilities.forEach(function(ab) {
+      var inds = ab.indicators || [];
+      if (!inds.length) return;
+      html += '<div class="fund-card"><div class="fc-head">' + (abIcons[ab.ability] || '') + ' ' + (abNames[ab.ability] || ab.ability) + '</div>';
+      inds.forEach(function(it) {
+        html += '<div class="fund-row"><span>' + esc(finLabel(it.index_id)) + '</span><b>' + fmtFinVal(it.index_id, it.value) + '</b></div>';
+      });
+      html += '</div>';
+    });
+    html += '</div><div class="mkt-note">财务报告期：' + esc(d.fin.report) + '</div>';
+  }
+  var code6 = stockMeta(code).code6;
+  var self = d.lhb && d.lhb.stock_items && d.lhb.stock_items.filter(function(it){ return it.ticker === code6; });
+  html += '<div class="fund-card" style="margin-top:8px"><div class="fc-head">🐉 龙虎榜（最近交易日）</div>';
+  if (self && self.length) {
+    var it = self[0];
+    html += '<div class="fund-row"><span>净买入</span><b>' + fmtMoneyYuan(it.net_value) + '</b></div>';
+    html += '<div class="fund-row"><span>净买占比</span><b>' + (it.net_rate != null ? (it.net_rate * 100).toFixed(2) + '%' : '--') + '</b></div>';
+    html += '<div class="fund-row"><span>机构净买入</span><b>' + fmtMoneyYuan(it.org_net_value) + '</b></div>';
+    html += '<div class="fund-row"><span>人气排名</span><b>' + (it.hot_rank || '--') + '</b></div>';
+    html += '<div class="fund-row"><span>上榜原因</span><b style="white-space:normal;font-weight:500">' + esc(it.limit_reason || '--') + '</b></div>';
+  } else {
+    html += '<div class="fund-row"><span>最近交易日</span><b>未上榜</b></div>';
+  }
+  html += '</div>';
+  return html;
 }
 
 /* ===== 图表构建 ===== */
@@ -2015,6 +2257,7 @@ function renderAdvicePanel(code) {
       '<button class="adv-tab' + (st.tab === 'dash' ? ' active' : '') + '" data-atab="dash">📊 决策仪表盘</button>' +
       '<button class="adv-tab' + (st.tab === 'roles' ? ' active' : '') + '" data-atab="roles">🎭 多角色会诊</button>' +
       '<button class="adv-tab' + (st.tab === 'intel' ? ' active' : '') + '" data-atab="intel">📰 筹码·资金·舆情</button>' +
+      '<button class="adv-tab' + (st.tab === 'fund' ? ' active' : '') + '" data-atab="fund">📈 基本面</button>' +
       '<button class="adv-tab' + (st.tab === 'ai' ? ' active' : '') + '" data-atab="ai">🤖 AI深度研判' + (st.aiResult ? ' ✓' : '') + '</button>' +
       '<div class="adv-act-right">' +
         '<button class="adv-mini-btn" data-aact="refresh" title="刷新筹码资金与舆情">🔄</button>' +
@@ -2123,6 +2366,8 @@ function renderAdvicePanel(code) {
       });
     }
     bodyHtml += '</div>';
+  } else if (st.tab === 'fund') {
+    bodyHtml += '<div id="fundBody" class="adv-loading">加载基本面…</div>';
   } else if (st.tab === 'ai') {
     if (st.aiLoading) {
       bodyHtml += '<div class="ai-report"><div class="adv-loading">🤖 大模型投研委员会正在综合 K线多因子、筹码峰、主力资金、新闻舆情与您的持仓成本进行深度推演，请稍候（推理模型约需 8~25 秒）…</div></div>';
@@ -2151,6 +2396,7 @@ function renderAdvicePanel(code) {
 
   bodyHtml += '<div class="adv-note" style="opacity:.68">量化评分与 AI 会诊基于公开行情与规则模型生成，仅供投研辅助参考，不构成任何投资买卖建议。</div>';
   c.adviceEl.innerHTML = tabsHtml + bodyHtml;
+  if (st.tab === 'fund') renderFundTab(code, c.adviceEl.querySelector('#fundBody'));
 
   c.adviceEl.querySelectorAll('[data-atab]').forEach(function(b) {
     b.addEventListener('click', function(e) {
@@ -2430,6 +2676,16 @@ function initAdvisorUI() {
   checkServerStatus();
 
   $('openAiCfgBtn').addEventListener('click', openLlmModal);
+  $('openMarketBtn').addEventListener('click', openMarket);
+  $('mktRefreshBtn').addEventListener('click', function(){ mktCache = {}; loadMarket(); });
+  document.querySelectorAll('#marketModal .mkt-tab').forEach(function(b) {
+    b.addEventListener('click', function() {
+      document.querySelectorAll('#marketModal .mkt-tab').forEach(function(x){ x.classList.remove('active'); });
+      b.classList.add('active');
+      mktTab = b.dataset.mtab;
+      loadMarket();
+    });
+  });
   $('posDiagBtn').addEventListener('click', function(){ openPortfolioModal(false); });
   $('pfRefreshBtn').addEventListener('click', function(){ openPortfolioModal(true); });
   $('pfAiBtn').addEventListener('click', runPortfolioAi);
@@ -2437,7 +2693,7 @@ function initAdvisorUI() {
   document.querySelectorAll('[data-close]').forEach(function(btn) {
     btn.addEventListener('click', function() { $(btn.dataset.close).classList.remove('show'); });
   });
-  ['llmModal', 'pfModal'].forEach(function(id) {
+  ['llmModal', 'pfModal', 'marketModal'].forEach(function(id) {
     $(id).addEventListener('click', function(e) { if (e.target === $(id)) $(id).classList.remove('show'); });
   });
 
