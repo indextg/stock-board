@@ -1005,6 +1005,25 @@ function fmtTradeDate(d) {
   if (s.length === 8) return s.slice(0, 4) + '-' + s.slice(4, 6) + '-' + s.slice(6, 8);
   return String(d);
 }
+function fmtTs(ts) {
+  if (!ts) return '';
+  var d = new Date(ts);
+  var p = function(n) { return String(n).padStart(2, '0'); };
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+}
+function mktDateBar(dateStr, mode) {
+  var label = mode === 'realtime' ? '数据时间' : '数据日期';
+  var html = '<div class="hm-date"><span>📅 ' + label + '：<b>' + esc(dateStr || '--') + '</b></span>';
+  if (mode === 'realtime') {
+    html += '<span>实时快照</span>';
+  } else {
+    var _n = new Date();
+    var todayStr = _n.getFullYear() + '-' + String(_n.getMonth() + 1).padStart(2, '0') + '-' + String(_n.getDate()).padStart(2, '0');
+    if (dateStr && dateStr.slice(0, 10) !== todayStr) html += '<span class="hm-date-stale">⚠ 非今日，数据可能未更新</span>';
+    else html += '<span>最新交易日</span>';
+  }
+  return html + '</div>';
+}
 function mktCodeOf(ticker) { return marketOf(String(ticker)) + ticker; }
 function mktStockHtml(it) {
   var ticker = it.ticker || (it.thscode || '').split('.')[0];
@@ -1040,7 +1059,7 @@ function renderMarket(el, key, data) {
   if (key === 'lhb') {
     var rows = (data.stock_items || []).slice(0, 100);
     if (!rows.length) { el.innerHTML = '<div class="mkt-note">暂无龙虎榜数据（非交易日或数据未生成）。</div>'; return; }
-    html = '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>净买入</th><th>净买占比</th><th>人气</th><th>机构净买</th><th>席位</th></tr></thead><tbody>';
+    html = mktDateBar(fmtTradeDate(data.trade_date), 'trade') + '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>净买入</th><th>净买占比</th><th>人气</th><th>机构净买</th><th>席位</th></tr></thead><tbody>';
     rows.forEach(function(it) {
       html += '<tr>' + mktStockHtml(it) +
         '<td class="' + (it.change >= 0 ? 'up' : 'down') + '">' + (it.change * 100).toFixed(2) + '%</td>' +
@@ -1054,7 +1073,7 @@ function renderMarket(el, key, data) {
   } else if (key === 'limitup') {
     var items = data.item || [];
     if (!items.length) { el.innerHTML = '<div class="mkt-note">暂无涨停数据（非交易日或数据未生成）。</div>'; return; }
-    html = '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>连板</th><th>涨停时间</th><th>封单额</th><th>涨停原因</th></tr></thead><tbody>';
+    html = mktDateBar(fmtTs(data.timestamp), 'realtime') + '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>连板</th><th>涨停时间</th><th>封单额</th><th>涨停原因</th></tr></thead><tbody>';
     items.forEach(function(it) {
       html += '<tr>' + mktStockHtml(it) +
         '<td class="up">' + (it.price_change_ratio_pct != null ? it.price_change_ratio_pct.toFixed(2) + '%' : '--') + '</td>' +
@@ -1067,7 +1086,7 @@ function renderMarket(el, key, data) {
   } else if (key === 'limitdown') {
     var items = data.item || [];
     if (!items.length) { el.innerHTML = '<div class="mkt-note">暂无跌停数据（非交易日或数据未生成）。</div>'; return; }
-    html = '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>首次跌停</th><th>最后跌停</th><th>换手率</th></tr></thead><tbody>';
+    html = mktDateBar(fmtTs(data.timestamp), 'realtime') + '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>首次跌停</th><th>最后跌停</th><th>换手率</th></tr></thead><tbody>';
     items.forEach(function(it) {
       html += '<tr>' + mktStockHtml(it) +
         '<td class="down">' + (it.price_change_ratio_pct != null ? it.price_change_ratio_pct.toFixed(2) + '%' : '--') + '</td>' +
@@ -1079,7 +1098,7 @@ function renderMarket(el, key, data) {
   } else if (key === 'break') {
     var items = data.item || [];
     if (!items.length) { el.innerHTML = '<div class="mkt-note">暂无炸板数据（非交易日或数据未生成）。</div>'; return; }
-    html = '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>开板次数</th><th>换手率</th><th>成交额</th></tr></thead><tbody>';
+    html = mktDateBar(fmtTs(data.timestamp), 'realtime') + '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>开板次数</th><th>换手率</th><th>成交额</th></tr></thead><tbody>';
     items.forEach(function(it) {
       html += '<tr>' + mktStockHtml(it) +
         '<td class="' + (it.price_change_ratio_pct >= 0 ? 'up' : 'down') + '">' + (it.price_change_ratio_pct != null ? it.price_change_ratio_pct.toFixed(2) + '%' : '--') + '</td>' +
@@ -1091,11 +1110,7 @@ function renderMarket(el, key, data) {
   } else if (key === 'hotmoney') {
     var hm = data.hot_money_items || [];
     if (!hm.length) { el.innerHTML = '<div class="mkt-note">暂无游资榜数据（非交易日或数据未生成）。</div>'; return; }
-    var hdDate = fmtTradeDate(data.trade_date);
-    var _n = new Date();
-    var todayStr = _n.getFullYear() + '-' + String(_n.getMonth() + 1).padStart(2, '0') + '-' + String(_n.getDate()).padStart(2, '0');
-    var isStale = hdDate && hdDate !== todayStr;
-    html = '<div class="hm-date"><span>📅 数据日期：<b>' + esc(hdDate || '--') + '</b></span>' + (isStale ? '<span class="hm-date-stale">⚠ 非今日，数据可能未更新</span>' : '<span>最新交易日</span>') + '</div>';
+    html = mktDateBar(fmtTradeDate(data.trade_date), 'trade');
     html += '<div class="hm-list">';
     hm.forEach(function(h) {
       var tCls = h.buying >= 0 ? 'up' : 'down';
