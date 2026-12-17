@@ -688,32 +688,48 @@ async function refreshQuotes() {
 }
 
 /* ===== 分时数据 ===== */
+function minuteTimeLabels() {
+  var labels = [];
+  function push(h, m) { labels.push((h < 10 ? '0' : '') + h + ':' + (m < 10 ? '0' : '') + m); }
+  var h, m;
+  for (h = 9, m = 30; !(h === 11 && m === 31); m++) {
+    if (m === 60) { m = 0; h++; }
+    push(h, m);
+  }
+  for (h = 13, m = 0; !(h === 15 && m === 1); m++) {
+    if (m === 60) { m = 0; h++; }
+    push(h, m);
+  }
+  return labels;
+}
 function parseMinute(code, stock) {
   var qt = (stock.qt && stock.qt[code]) || [];
   var prev = qt.length ? +qt[4] : NaN;
   var rows = (stock.data && stock.data.data) || [];
-  var times = [], prices = [], avgs = [], vols = [], pcts = [];
-  var lastVol = 0;
-  rows.forEach(function(r, i) {
+  // 全天固定时间轴（09:30–11:30 + 13:00–15:00），走势线随时间从左到右实时推进
+  var labels = minuteTimeLabels();
+  var byTime = {};
+  rows.forEach(function(r) {
     var p = String(r).split(' ');
     if (p.length < 3) return;
     var tm = p[0];
-    // 同花顺式分时：仅保留 09:30–15:00 交易时段，去掉收盘后尾盘集合竞价数据
-    if (tm > '1500') return;
-    var price = parseFloat(p[1]);
-    var cumVol = parseFloat(p[2]);
-    var cumAmt = p.length >= 4 ? parseFloat(p[3]) : NaN;
-    // 午休 11:30–13:00 插入断点，走势线在此断开（不占满宽度）
-    if (tm === '1300' && times.length && times[times.length - 1] === '11:30') {
-      times.push('11:30/13:00');
-      prices.push(null); avgs.push(null); vols.push(null); pcts.push(null);
-    }
-    times.push(tm.slice(0,2) + ':' + tm.slice(2));
-    prices.push(price);
-    avgs.push(cumVol > 0 && isFinite(cumAmt) ? +(cumAmt / (cumVol * 100)).toFixed(2) : price);
-    vols.push(i === 0 ? cumVol : Math.max(0, cumVol - lastVol));
-    pcts.push(isFinite(prev) && prev ? (price - prev) / prev * 100 : 0);
-    lastVol = cumVol;
+    if (tm > '1500') return; // 去掉收盘后尾盘集合竞价数据
+    byTime[tm.slice(0,2) + ':' + tm.slice(2)] = {
+      price: parseFloat(p[1]), cumVol: parseFloat(p[2]),
+      cumAmt: p.length >= 4 ? parseFloat(p[3]) : NaN
+    };
+  });
+  var times = [], prices = [], avgs = [], vols = [], pcts = [];
+  var lastCumVol = 0;
+  labels.forEach(function(t) {
+    times.push(t);
+    var d = byTime[t];
+    if (!d) { prices.push(null); avgs.push(null); vols.push(null); pcts.push(null); return; }
+    prices.push(d.price);
+    avgs.push(d.cumVol > 0 && isFinite(d.cumAmt) ? +(d.cumAmt / (d.cumVol * 100)).toFixed(2) : d.price);
+    vols.push(lastCumVol ? Math.max(0, d.cumVol - lastCumVol) : d.cumVol);
+    pcts.push(isFinite(prev) && prev ? (d.price - prev) / prev * 100 : 0);
+    lastCumVol = d.cumVol;
   });
   return { times: times, prices: prices, avgs: avgs, vols: vols, pcts: pcts, prev: prev };
 }
@@ -1263,7 +1279,7 @@ function renderFundHtml(code, d) {
 function pickTimeLabel(t, i) {
   if (i === 0) return '09:30';
   if (t === '10:30') return '10:30';
-  if (t === '11:30/13:00') return '11:30/13:00';
+  if (t === '11:30') return '11:30/13:00';
   if (t === '14:00') return '14:00';
   if (t === '15:00') return '15:00';
   return '';
@@ -1281,7 +1297,9 @@ function buildMinuteOption(p, prev) {
   var yMin = +(pMin - pad).toFixed(2), yMax = +(pMax + pad).toFixed(2);
   var pctMin = isFinite(prev) && prev ? (yMin - prev) / prev * 100 : 0;
   var pctMax = isFinite(prev) && prev ? (yMax - prev) / prev * 100 : 0;
-  var mainColor = (p.prices[n - 1] || 0) >= prev ? UP : DOWN;
+  var lastPrice = null;
+  for (var li = n - 1; li >= 0; li--) { if (p.prices[li] != null) { lastPrice = p.prices[li]; break; } }
+  var mainColor = (lastPrice != null ? lastPrice : 0) >= prev ? UP : DOWN;
   var volColors = p.prices.map(function(pr){ return pr >= prev ? UP : DOWN; });
   var areaGrad = new echarts.graphic.LinearGradient(0, 0, 0, 1, [
     { offset: 0, color: hexA(mainColor, 0.26) },
