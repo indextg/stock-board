@@ -453,6 +453,8 @@ var posLevels = {};
 var notifyFired = {};
 var NOTIFY_COOLDOWN = 30 * 60 * 1000;
 var monitorTimer = null;
+var tradeDates = {};
+var FALLBACK_HOLIDAYS_2026 = ['2026-01-01','2026-01-02','2026-02-16','2026-02-17','2026-02-18','2026-02-19','2026-02-20','2026-02-23','2026-04-06','2026-05-01','2026-05-04','2026-05-05','2026-06-19','2026-09-25','2026-10-01','2026-10-02','2026-10-05','2026-10-06','2026-10-07'];
 
 var $ = function(id){ return document.getElementById(id); };
 var searchInput = $('searchInput'), dropdown = $('searchDropdown');
@@ -2631,17 +2633,38 @@ function notifyCheckLevels(code, p, lv) {
     break;
   }
 }
-function isTradingTime(d) {
+function d2(n) { return n < 10 ? '0' + n : '' + n; }
+function isTradingDay(d) {
   d = d || new Date();
+  var key = d.getFullYear() + '-' + d2(d.getMonth() + 1) + '-' + d2(d.getDate());
+  if (Object.keys(tradeDates).length) return !!tradeDates[key];
   var day = d.getDay();
   if (day === 0 || day === 6) return false;
+  if (FALLBACK_HOLIDAYS_2026.indexOf(key) >= 0) return false;
+  return true;
+}
+async function loadTradeCalendar() {
+  try {
+    var resp = await fetch('/api/calendar', { cache: 'no-store' });
+    if (!resp.ok) return;
+    var j = await resp.json();
+    if (j && j.trade_dates && j.trade_dates.length) {
+      var m = {};
+      j.trade_dates.forEach(function(s){ m[s] = true; });
+      tradeDates = m;
+    }
+  } catch(e) {}
+}
+function isTradingTime(d) {
+  d = d || new Date();
+  if (!isTradingDay(d)) return false;
   var m = d.getHours() * 60 + d.getMinutes();
   return (m >= 570 && m < 690) || (m >= 780 && m < 900);
 }
 var dailyReportSent = {};
 function maybeSendDailyReport() {
   var now = new Date();
-  if (now.getDay() === 0 || now.getDay() === 6) return;
+  if (!isTradingDay(now)) return;
   if (now.getHours() !== 15 || now.getMinutes() < 5) return;
   var key = now.getFullYear() + '-' + (now.getMonth() + 1) + '-' + now.getDate();
   if (dailyReportSent[key]) return;
@@ -2733,6 +2756,7 @@ function importData(file) {
 function startPolling() {
   refreshQuotes();
   refreshGold();
+  loadTradeCalendar();
   quoteTimer = setInterval(refreshQuotes, 5000);
   chartTimer = setInterval(refreshCharts, 30000);
   goldTimer = setInterval(refreshGold, 5000);

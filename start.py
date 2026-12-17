@@ -657,6 +657,28 @@ def call_llm(payload):
 
 
 # ===== 5. HTTP 服务路由 =====
+_TRADE_CALENDAR_CACHE = None
+
+
+def get_trade_calendar():
+    """返回近两年 A 股交易日列表（akshare 精确日历；无 akshare 时返回空）。"""
+    global _TRADE_CALENDAR_CACHE
+    if _TRADE_CALENDAR_CACHE is not None:
+        return _TRADE_CALENDAR_CACHE
+    if not HAS_AKSHARE:
+        _TRADE_CALENDAR_CACHE = []
+        return _TRADE_CALENDAR_CACHE
+    try:
+        df = ak.calendar_trade_date_hist_sina()
+        dates = [str(x) for x in df["trade_date"].tolist()]
+        y0 = datetime.date.today().year - 1
+        y1 = datetime.date.today().year + 1
+        _TRADE_CALENDAR_CACHE = [d for d in dates if d[:4].isdigit() and y0 <= int(d[:4]) <= y1]
+    except Exception:
+        _TRADE_CALENDAR_CACHE = []
+    return _TRADE_CALENDAR_CACHE
+
+
 def send_dingtalk(webhook, secret, title, text):
     """转发钉钉群机器人 markdown 消息（支持加签）。"""
     url = (webhook or "").strip()
@@ -713,6 +735,14 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 "akshare_version": AK_VERSION,
                 "env_llm_configured": bool(os.environ.get("LLM_API_KEY") or os.environ.get("LLM_BASE_URL")),
             })
+            return
+
+        if path == "/api/calendar":
+            try:
+                dates = get_trade_calendar()
+                self._send_json(200, {"ok": True, "source": "akshare" if HAS_AKSHARE else "none", "trade_dates": dates})
+            except Exception as e:
+                self._send_json(502, {"error": str(e)})
             return
 
         if path.startswith("/api/gold"):
