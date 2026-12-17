@@ -409,6 +409,40 @@ def _fetch_lhb(code6):
     }
 
 
+def _fetch_lhb_seats(code6, trade_date):
+    """龙虎榜席位明细：买入前5 + 卖出席位，各含买卖金额（东方财富 datacenter）。"""
+    flt = urllib.parse.quote(f'(SECURITY_CODE="{code6}")(TRADE_DATE=\'{trade_date}\')')
+    base = "https://datacenter-web.eastmoney.com/api/data/v1/get?"
+    cols = "TRADE_DATE,OPERATEDEPT_NAME,BUY,SELL,NET"
+    headers = {"User-Agent": UA, "Referer": "https://data.eastmoney.com/"}
+
+    def _get(report, sortcol):
+        url = base + f"sortColumns={sortcol}&sortTypes=-1&pageSize=10&pageNumber=1&reportName={report}&columns={cols}&filter={flt}"
+        req = urllib.request.Request(url, headers=headers)
+        j = json.loads(urllib.request.urlopen(req, timeout=5).read().decode("utf-8"))
+        return ((j.get("result") or {}).get("data")) or []
+
+    def _fmt(rows):
+        out = []
+        for r in rows:
+            out.append({
+                "name": r.get("OPERATEDEPT_NAME") or "",
+                "buy": _safe_float(r.get("BUY"), 0.0),
+                "sell": _safe_float(r.get("SELL"), 0.0),
+                "net": _safe_float(r.get("NET"), 0.0),
+            })
+        return out
+
+    try:
+        buys = _get("RPT_BILLBOARD_DAILYDETAILSBUY", "BUY")
+        sells = _get("RPT_BILLBOARD_DAILYDETAILSSELL", "SELL")
+    except Exception:
+        return None
+    if not buys and not sells:
+        return None
+    return {"date": trade_date, "buy": _fmt(buys), "sell": _fmt(sells)}
+
+
 def _fetch_news(code6, name=""):
     # 优先使用 AKShare 的 stock_news_em
     if HAS_AKSHARE:
@@ -803,6 +837,19 @@ class Handler(http.server.SimpleHTTPRequestHandler):
         if path.startswith("/api/gold"):
             try:
                 self._send_json(200, fetch_gold())
+            except Exception as e:
+                self._send_json(502, {"error": str(e)})
+            return
+
+        if path == "/api/lhb-seats":
+            code = (qs.get("code") or [""])[0]
+            date = (qs.get("date") or [""])[0]
+            if not code or not date:
+                self._send_json(400, {"error": "missing code or date"})
+                return
+            try:
+                seats = _fetch_lhb_seats(code, date)
+                self._send_json(200, seats if seats is not None else {"date": date, "buy": [], "sell": []})
             except Exception as e:
                 self._send_json(502, {"error": str(e)})
             return
