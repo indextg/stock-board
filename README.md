@@ -50,8 +50,10 @@
 ## 两种使用方式
 
 ### 方式一：免安装 exe（推荐普通用户）
-1. 下载本仓库（GitHub 页面 `Code → Download ZIP`）或前往 [Releases](../../releases) 下载最新的 `自选股.exe`。
-2. 双击 `dist/自选股.exe`，浏览器会自动打开 `http://127.0.0.1:8000/`，即可使用全部功能。
+1. 获取程序（二选一）：
+   - **Releases 下载（推荐）**：前往 [Releases](https://github.com/indextg/stock-board/releases) 下载最新 `stock-board.exe`（单文件）。
+   - **仓库下载**：GitHub 页面 `Code → Download ZIP`，解压后 `dist/` 目录内含 `自选股.exe`。
+2. 双击 `stock-board.exe`（或 `自选股.exe`），浏览器会自动打开 `http://127.0.0.1:8000/`，即可使用全部功能。
 - **无需安装 Python**、无需任何依赖、无需注册或付费。
 - 首次运行若被 Windows SmartScreen 拦截，点「更多信息 → 仍要运行」即可。
 - 关闭弹出的黑色控制台窗口即停止服务。
