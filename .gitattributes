@@ -1,0 +1,2 @@
+# Windows 批处理脚本必须 CRLF 换行（LF 会导致 cmd 解析失败，双击无反应）
+*.bat text eol=crlf
