@@ -248,6 +248,18 @@ main { display: flex; gap: 16px; padding: 16px 22px; align-items: flex-start; }
 .fund-card .fc-head { font-weight: 700; font-size: 12.5px; margin-bottom: 6px; color: #434a57; }
 .fund-row { display: flex; justify-content: space-between; font-size: 12px; padding: 3px 0; color: #525a68; }
 .fund-row b { font-variant-numeric: tabular-nums; }
+.lhb-seat { border-top: 1px dashed var(--border); margin-top: 6px; padding-top: 6px; }
+.lhb-seat-title { font-size: 12px; font-weight: 700; color: #434a57; margin-bottom: 4px; }
+.lhb-seat-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.lhb-seat-head { font-size: 11.5px; font-weight: 700; padding: 3px 0; }
+.lhb-seat-head.buy { color: var(--up); }
+.lhb-seat-head.sell { color: var(--down); }
+.lhb-seat-row { display: flex; align-items: flex-start; gap: 6px; font-size: 11.5px; padding: 2px 0; color: #525a68; }
+.lhb-seat-row .rank { flex: none; width: 16px; height: 16px; line-height: 16px; text-align: center; border-radius: 3px; background: #eef1f7; color: #6b7280; font-size: 10.5px; font-weight: 700; margin-top: 1px; }
+.lhb-seat-row .rank.hot { background: #fdeaea; color: var(--up); }
+.lhb-seat-row .rank.cool { background: #e8f7ef; color: var(--down); }
+.lhb-seat-btn { cursor: pointer; color: #4a6cf7; font-size: 11.5px; white-space: nowrap; }
+.lhb-seat-btn:hover { text-decoration: underline; }
 
 .foot { color: var(--muted); font-size: 12px; text-align: center; padding: 12px 0 4px; }
 
@@ -824,6 +836,42 @@ function fmtMoneyYuan(v) { if (v == null || !isFinite(v)) return '--'; return Ma
 
 var mktTab = 'limitup';
 var mktCache = {};
+var lhbDetailCache = {};
+async function fetchLhbDetail(thscode) {
+  if (lhbDetailCache[thscode]) return lhbDetailCache[thscode];
+  var d = await hxGet('/a-share/special-data/dragon-tiger-stock-institution?thscode=' + thscode);
+  lhbDetailCache[thscode] = d;
+  return d;
+}
+function renderLhbDetailHtml(d) {
+  var html = '';
+  var items = d && d.item ? d.item : [];
+  if (!items.length) return '<div class="mkt-note">该股无机构/营业部席位明细（未上榜或数据未生成）。</div>';
+  items.forEach(function(it) {
+    var r = it.range_days;
+    html += '<div class="lhb-seat"><div class="lhb-seat-title">🐉 ' + (r === 3 ? '三日榜' : '当日榜') +
+      '（' + esc(it.start_date || '') + (r === 3 && it.end_date ? ' ~ ' + esc(it.end_date) : '') + '）</div>';
+    if (it.org_buy_value != null || it.org_sell_value != null || (it.org_buy_num || 0) + (it.org_sell_num || 0) > 0) {
+      html += '<div class="fund-row"><span>机构买入额</span><b>' + fmtMoneyYuan(it.org_buy_value) + '</b></div>';
+      html += '<div class="fund-row"><span>机构卖出额</span><b>' + fmtMoneyYuan(it.org_sell_value) + '</b></div>';
+      html += '<div class="fund-row"><span>机构净买入</span><b>' + fmtMoneyYuan(it.org_net_value) + '</b></div>';
+      html += '<div class="fund-row"><span>机构家数</span><b>买 ' + (it.org_buy_num || 0) + ' · 卖 ' + (it.org_sell_num || 0) + '</b></div>';
+    } else {
+      html += '<div class="fund-row"><span>机构席位</span><b>无（纯游资营业部上榜）</b></div>';
+    }
+    var buys = it.buy_departments || [], sells = it.sell_departments || [];
+    html += '<div class="lhb-seat-grid"><div><div class="lhb-seat-head buy">🔴 买入前' + buys.length + '席位</div>';
+    buys.forEach(function(s, i) {
+      html += '<div class="lhb-seat-row"><span class="rank' + (i === 0 ? ' hot' : '') + '">' + (i + 1) + '</span><span>' + esc(s.name || '机构专用') + '</span></div>';
+    });
+    html += '</div><div><div class="lhb-seat-head sell">🟢 卖出席位</div>';
+    sells.forEach(function(s, i) {
+      html += '<div class="lhb-seat-row"><span class="rank' + (i === 0 ? ' cool' : '') + '">' + (i + 1) + '</span><span>' + esc(s.name || '机构专用') + '</span></div>';
+    });
+    html += '</div></div></div>';
+  });
+  return html;
+}
 async function loadMarket() {
   var el = $('mktContent');
   if (!el) return;
@@ -847,7 +895,7 @@ function renderMarket(el, key, data) {
   if (key === 'lhb') {
     var rows = (data.stock_items || []).slice(0, 100);
     if (!rows.length) { el.innerHTML = '<div class="mkt-note">暂无龙虎榜数据（非交易日或数据未生成）。</div>'; return; }
-    html = '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>净买入</th><th>净买占比</th><th>人气</th><th>机构净买</th><th>上榜原因</th></tr></thead><tbody>';
+    html = '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>净买入</th><th>净买占比</th><th>人气</th><th>机构净买</th><th>席位</th></tr></thead><tbody>';
     rows.forEach(function(it) {
       html += '<tr><td><b>' + esc(it.name) + '</b> <span style="color:var(--muted)">' + esc(it.ticker) + '</span></td>' +
         '<td class="' + (it.change >= 0 ? 'up' : 'down') + '">' + (it.change * 100).toFixed(2) + '%</td>' +
@@ -855,9 +903,9 @@ function renderMarket(el, key, data) {
         '<td>' + (it.net_rate != null ? (it.net_rate * 100).toFixed(2) + '%' : '--') + '</td>' +
         '<td>' + (it.hot_rank || '--') + '</td>' +
         '<td>' + fmtMoneyYuan(it.org_net_value) + '</td>' +
-        '<td style="white-space:normal;max-width:260px">' + esc(it.limit_reason || '') + '</td></tr>';
+        '<td><span class="lhb-seat-btn" data-lhb="' + esc(it.thscode) + '">👁 查看</span></td></tr>';
     });
-    html += '</tbody></table><div class="mkt-note">交易日 ' + esc(data.trade_date || '') + ' · 共 ' + (data.stock_count || rows.length) + ' 只上榜</div>';
+    html += '</tbody></table><div class="mkt-note">交易日 ' + esc(data.trade_date || '') + ' · 共 ' + (data.stock_count || rows.length) + ' 只上榜 · 点「查看」展开买卖席位</div>';
   } else if (key === 'limitup') {
     var items = data.item || [];
     if (!items.length) { el.innerHTML = '<div class="mkt-note">暂无涨停数据（非交易日或数据未生成）。</div>'; return; }
@@ -897,6 +945,28 @@ function renderMarket(el, key, data) {
     html += '</tbody></table><div class="mkt-note">共 ' + ((data.pagination && data.pagination.total) || items.length) + ' 只炸板</div>';
   }
   el.innerHTML = html;
+  if (key === 'lhb') {
+    el.querySelectorAll('.lhb-seat-btn').forEach(function(btn) {
+      btn.addEventListener('click', async function() {
+        var tr = btn.closest('tr');
+        var next = tr.nextElementSibling;
+        if (next && next.classList.contains('lhb-detail-row')) { next.remove(); btn.textContent = '👁 查看'; return; }
+        var thscode = btn.getAttribute('data-lhb');
+        btn.textContent = '加载中…';
+        var det = await fetchLhbDetail(thscode);
+        btn.textContent = '👁 收起';
+        var detailRow = document.createElement('tr');
+        detailRow.className = 'lhb-detail-row';
+        var td = document.createElement('td');
+        td.colSpan = 7;
+        td.style.whiteSpace = 'normal';
+        td.style.background = '#fafbfe';
+        td.innerHTML = renderLhbDetailHtml(det);
+        detailRow.appendChild(td);
+        tr.after(detailRow);
+      });
+    });
+  }
 }
 function openMarket() {
   $('marketModal').classList.add('show');
@@ -955,6 +1025,18 @@ async function renderFundTab(code, container) {
     fundCache[code] = d;
   }
   container.innerHTML = renderFundHtml(code, d);
+  var c6 = stockMeta(code).code6;
+  var selfIt = d.lhb && d.lhb.stock_items && d.lhb.stock_items.filter(function(it){ return it.ticker === c6; });
+  if (selfIt && selfIt.length) {
+    var el = container.querySelector('#lhbDetail');
+    if (el) {
+      el.innerHTML = '<div class="mkt-note">加载买卖席位明细…</div>';
+      fetchLhbDetail(selfIt[0].thscode).then(function(det) {
+        var el2 = container.querySelector('#lhbDetail');
+        if (el2) el2.innerHTML = renderLhbDetailHtml(det);
+      });
+    }
+  }
 }
 function renderFundHtml(code, d) {
   var html = '', v = d.val && d.val.item && d.val.item[0], a = d.auc && d.auc.item && d.auc.item[0];
@@ -1002,6 +1084,7 @@ function renderFundHtml(code, d) {
     html += '<div class="fund-row"><span>机构净买入</span><b>' + fmtMoneyYuan(it.org_net_value) + '</b></div>';
     html += '<div class="fund-row"><span>人气排名</span><b>' + (it.hot_rank || '--') + '</b></div>';
     html += '<div class="fund-row"><span>上榜原因</span><b style="white-space:normal;font-weight:500">' + esc(it.limit_reason || '--') + '</b></div>';
+    html += '<div id="lhbDetail"></div>';
   } else {
     html += '<div class="fund-row"><span>最近交易日</span><b>未上榜</b></div>';
   }
