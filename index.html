@@ -261,6 +261,11 @@ main { display: flex; gap: 16px; padding: 16px 22px; align-items: flex-start; }
 .lhb-seat-btn { cursor: pointer; color: #4a6cf7; font-size: 11.5px; white-space: nowrap; }
 .lhb-seat-btn:hover { text-decoration: underline; }
 .lhb-amt { font-size: 10.5px; color: var(--muted); margin-top: 1px; font-variant-numeric: tabular-nums; }
+.mkt-stock { cursor: pointer; color: #232a36; }
+.mkt-stock:hover { color: #4a6cf7; text-decoration: underline; }
+.mkt-add { cursor: pointer; display: inline-block; width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: 4px; font-size: 12px; color: #4a6cf7; margin-left: 4px; }
+.mkt-add:hover { background: #eef2ff; }
+.mkt-add.added { color: var(--down); cursor: default; }
 
 .foot { color: var(--muted); font-size: 12px; text-align: center; padding: 12px 0 4px; }
 
@@ -923,6 +928,39 @@ async function loadMarket() {
   mktCache[key] = data;
   renderMarket(el, key, data);
 }
+function mktCodeOf(ticker) { return marketOf(String(ticker)) + ticker; }
+function mktStockHtml(it) {
+  var ticker = it.ticker || (it.thscode || '').split('.')[0];
+  var code = mktCodeOf(ticker);
+  var added = favorites.some(function(f){ return f.code === code; });
+  return '<td><b><span class="mkt-stock" data-code="' + esc(code) + '" data-code6="' + esc(ticker) + '" data-name="' + esc(it.name) + '" title="点击查看分时图">' + esc(it.name) + '</span></b> ' +
+    '<span style="color:var(--muted)">' + esc(ticker) + '</span>' +
+    '<span class="mkt-add' + (added ? ' added' : '') + '" data-code="' + esc(code) + '" data-code6="' + esc(ticker) + '" data-name="' + esc(it.name) + '" title="' + (added ? '已在自选' : '加入自选') + '">' + (added ? '✓' : '＋') + '</span></td>';
+}
+function bindMktActions(el) {
+  el.querySelectorAll('.mkt-stock').forEach(function(s) {
+    s.addEventListener('click', function() {
+      openCard(s.getAttribute('data-code'));
+      $('marketModal').classList.remove('show');
+    });
+  });
+  el.querySelectorAll('.mkt-add').forEach(function(b) {
+    b.addEventListener('click', function(e) {
+      e.stopPropagation();
+      var code = b.getAttribute('data-code');
+      if (favorites.some(function(f){ return f.code === code; })) {
+        openCard(code);
+        $('marketModal').classList.remove('show');
+      } else {
+        addFavorite({ code: code, code6: b.getAttribute('data-code6'), name: b.getAttribute('data-name') });
+        b.textContent = '✓';
+        b.classList.add('added');
+        b.title = '已在自选';
+        $('marketModal').classList.remove('show');
+      }
+    });
+  });
+}
 function renderMarket(el, key, data) {
   var html = '';
   if (key === 'lhb') {
@@ -930,7 +968,7 @@ function renderMarket(el, key, data) {
     if (!rows.length) { el.innerHTML = '<div class="mkt-note">暂无龙虎榜数据（非交易日或数据未生成）。</div>'; return; }
     html = '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>净买入</th><th>净买占比</th><th>人气</th><th>机构净买</th><th>席位</th></tr></thead><tbody>';
     rows.forEach(function(it) {
-      html += '<tr><td><b>' + esc(it.name) + '</b> <span style="color:var(--muted)">' + esc(it.ticker) + '</span></td>' +
+      html += '<tr>' + mktStockHtml(it) +
         '<td class="' + (it.change >= 0 ? 'up' : 'down') + '">' + (it.change * 100).toFixed(2) + '%</td>' +
         '<td>' + fmtMoneyYuan(it.net_value) + '</td>' +
         '<td>' + (it.net_rate != null ? (it.net_rate * 100).toFixed(2) + '%' : '--') + '</td>' +
@@ -944,7 +982,7 @@ function renderMarket(el, key, data) {
     if (!items.length) { el.innerHTML = '<div class="mkt-note">暂无涨停数据（非交易日或数据未生成）。</div>'; return; }
     html = '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>连板</th><th>涨停时间</th><th>封单额</th><th>涨停原因</th></tr></thead><tbody>';
     items.forEach(function(it) {
-      html += '<tr><td><b>' + esc(it.name) + '</b> <span style="color:var(--muted)">' + esc(it.ticker) + '</span></td>' +
+      html += '<tr>' + mktStockHtml(it) +
         '<td class="up">' + (it.price_change_ratio_pct != null ? it.price_change_ratio_pct.toFixed(2) + '%' : '--') + '</td>' +
         '<td>' + esc(it.continue_day_text || '首板') + '</td>' +
         '<td>' + esc(it.limit_up_time || '--') + '</td>' +
@@ -957,7 +995,7 @@ function renderMarket(el, key, data) {
     if (!items.length) { el.innerHTML = '<div class="mkt-note">暂无跌停数据（非交易日或数据未生成）。</div>'; return; }
     html = '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>首次跌停</th><th>最后跌停</th><th>换手率</th></tr></thead><tbody>';
     items.forEach(function(it) {
-      html += '<tr><td><b>' + esc(it.name) + '</b> <span style="color:var(--muted)">' + esc(it.ticker) + '</span></td>' +
+      html += '<tr>' + mktStockHtml(it) +
         '<td class="down">' + (it.price_change_ratio_pct != null ? it.price_change_ratio_pct.toFixed(2) + '%' : '--') + '</td>' +
         '<td>' + esc(it.first_limit_time || '--') + '</td>' +
         '<td>' + esc(it.last_limit_time || '--') + '</td>' +
@@ -969,7 +1007,7 @@ function renderMarket(el, key, data) {
     if (!items.length) { el.innerHTML = '<div class="mkt-note">暂无炸板数据（非交易日或数据未生成）。</div>'; return; }
     html = '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>开板次数</th><th>换手率</th><th>成交额</th></tr></thead><tbody>';
     items.forEach(function(it) {
-      html += '<tr><td><b>' + esc(it.name) + '</b> <span style="color:var(--muted)">' + esc(it.ticker) + '</span></td>' +
+      html += '<tr>' + mktStockHtml(it) +
         '<td class="' + (it.price_change_ratio_pct >= 0 ? 'up' : 'down') + '">' + (it.price_change_ratio_pct != null ? it.price_change_ratio_pct.toFixed(2) + '%' : '--') + '</td>' +
         '<td>' + it.open_times + '</td>' +
         '<td>' + (it.turnover_ratio_pct != null ? it.turnover_ratio_pct.toFixed(2) + '%' : '--') + '</td>' +
@@ -978,6 +1016,7 @@ function renderMarket(el, key, data) {
     html += '</tbody></table><div class="mkt-note">共 ' + ((data.pagination && data.pagination.total) || items.length) + ' 只炸板</div>';
   }
   el.innerHTML = html;
+  bindMktActions(el);
   if (key === 'lhb') {
     el.querySelectorAll('.lhb-seat-btn').forEach(function(btn) {
       btn.addEventListener('click', async function() {
