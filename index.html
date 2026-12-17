@@ -274,6 +274,20 @@ main { display: flex; gap: 16px; padding: 16px 22px; align-items: flex-start; }
 .mkt-detail-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px 12px; margin-top: 10px; font-size: 12px; color: #525a68; }
 .mkt-detail-stats .s { display: flex; justify-content: space-between; }
 .mkt-detail-stats .s b { font-variant-numeric: tabular-nums; }
+.hm-list { display: flex; flex-direction: column; gap: 8px; }
+.hm-card { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
+.hm-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: #f8f9fc; border-bottom: 1px solid var(--border); }
+.hm-name { font-size: 14px; font-weight: 700; color: #232a36; }
+.hm-total { font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.hm-total.up { color: var(--up); }
+.hm-total.down { color: var(--down); }
+.hm-rows { padding: 6px 12px; }
+.hm-row { display: flex; align-items: center; justify-content: space-between; padding: 3px 0; font-size: 12px; border-bottom: 1px dashed #eef0f5; }
+.hm-row:last-child { border-bottom: none; }
+.hm-stock { color: #434a57; }
+.hm-amt { font-variant-numeric: tabular-nums; font-weight: 600; }
+.hm-amt.up { color: var(--up); }
+.hm-amt.down { color: var(--down); }
 
 .foot { color: var(--muted); font-size: 12px; text-align: center; padding: 12px 0 4px; }
 
@@ -455,6 +469,7 @@ main { display: flex; gap: 16px; padding: 16px 22px; align-items: flex-start; }
           <button class="mkt-tab" data-mtab="limitdown">跌停池</button>
           <button class="mkt-tab" data-mtab="break">炸板池</button>
           <button class="mkt-tab" data-mtab="lhb">龙虎榜</button>
+          <button class="mkt-tab" data-mtab="hotmoney">游资榜</button>
         </div>
         <div class="mkt-content" id="mktContent"><div class="adv-loading" style="padding:20px;text-align:center">加载中…</div></div>
       </div>
@@ -883,7 +898,13 @@ async function hxGet(subpath) {
   } catch(e) { return null; }
 }
 function fmtPctVal(v) { return (v == null || !isFinite(v)) ? '--' : (v > 0 ? '+' : '') + v.toFixed(2) + '%'; }
-function fmtMoneyYuan(v) { if (v == null || !isFinite(v)) return '--'; return Math.abs(v) >= 1e8 ? (v/1e8).toFixed(2) + '亿' : (Math.abs(v) >= 1e4 ? (v/1e4).toFixed(1) + '万' : v.toFixed(0) + '元'); }
+function fmtMoneyYuan(v) {
+  if (v == null || !isFinite(v)) return '--';
+  var abs = Math.abs(v);
+  if (abs >= 1e8) return (v / 1e8).toFixed(2) + '亿';
+  if (abs >= 1e4) { var w = v / 1e4; return (Math.abs(w - Math.round(w)) < 0.05 ? w.toFixed(0) : w.toFixed(1)) + '万'; }
+  return v.toFixed(0) + '元';
+}
 
 var mktTab = 'limitup';
 var mktCache = {};
@@ -964,6 +985,8 @@ async function loadMarket() {
   var data = null;
   if (key === 'lhb') {
     data = await hxGet('/a-share/special-data/dragon-tiger-list?board_type=all');
+  } else if (key === 'hotmoney') {
+    data = await hxGet('/a-share/special-data/dragon-tiger-list?board_type=hot_money');
   } else {
     var pool = key === 'limitup' ? 'limit-up' : key === 'limitdown' ? 'limit-down' : 'limit-break';
     var sort = key === 'limitup' ? 'continue_day_cnt' : 'price_change_ratio_pct';
@@ -1056,6 +1079,22 @@ function renderMarket(el, key, data) {
         '<td>' + fmtMoneyYuan(it.turnover) + '</td></tr>';
     });
     html += '</tbody></table><div class="mkt-note">共 ' + ((data.pagination && data.pagination.total) || items.length) + ' 只炸板</div>';
+  } else if (key === 'hotmoney') {
+    var hm = data.hot_money_items || [];
+    if (!hm.length) { el.innerHTML = '<div class="mkt-note">暂无游资榜数据（非交易日或数据未生成）。</div>'; return; }
+    html = '<div class="hm-list">';
+    hm.forEach(function(h) {
+      var tCls = h.buying >= 0 ? 'up' : 'down';
+      html += '<div class="hm-card"><div class="hm-head"><span class="hm-name">' + esc(h.name) + '</span><span class="hm-total ' + tCls + '">' + fmtMoneyYuan(h.buying) + '</span></div><div class="hm-rows">';
+      (h.rows || []).forEach(function(r) {
+        var net = r.hot_money_item_net_value;
+        var cls = net >= 0 ? 'up' : 'down';
+        var label = net >= 0 ? '净买' : '净卖';
+        html += '<div class="hm-row"><span class="hm-stock">' + esc(r.name) + (r.range_days === 3 ? '(三日)' : '') + '</span><span class="hm-amt ' + cls + '">' + label + ' ' + fmtMoneyYuan(Math.abs(net)) + '</span></div>';
+      });
+      html += '</div></div>';
+    });
+    html += '</div><div class="mkt-note">交易日 ' + esc(data.trade_date || '') + ' · 共 ' + hm.length + ' 个游资 · 红净买 / 绿净卖</div>';
   }
   el.innerHTML = html;
   bindMktActions(el);
