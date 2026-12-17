@@ -697,10 +697,18 @@ function parseMinute(code, stock) {
   rows.forEach(function(r, i) {
     var p = String(r).split(' ');
     if (p.length < 3) return;
+    var tm = p[0];
+    // 同花顺式分时：仅保留 09:30–15:00 交易时段，去掉收盘后尾盘集合竞价数据
+    if (tm > '1500') return;
     var price = parseFloat(p[1]);
     var cumVol = parseFloat(p[2]);
     var cumAmt = p.length >= 4 ? parseFloat(p[3]) : NaN;
-    times.push(p[0].slice(0,2) + ':' + p[0].slice(2));
+    // 午休 11:30–13:00 插入断点，走势线在此断开（不占满宽度）
+    if (tm === '1300' && times.length && times[times.length - 1] === '11:30') {
+      times.push('11:30/13:00');
+      prices.push(null); avgs.push(null); vols.push(null); pcts.push(null);
+    }
+    times.push(tm.slice(0,2) + ':' + tm.slice(2));
     prices.push(price);
     avgs.push(cumVol > 0 && isFinite(cumAmt) ? +(cumAmt / (cumVol * 100)).toFixed(2) : price);
     vols.push(i === 0 ? cumVol : Math.max(0, cumVol - lastVol));
@@ -1255,7 +1263,7 @@ function renderFundHtml(code, d) {
 function pickTimeLabel(t, i) {
   if (i === 0) return '09:30';
   if (t === '10:30') return '10:30';
-  if (t === '11:30') return '11:30/13:00';
+  if (t === '11:30/13:00') return '11:30/13:00';
   if (t === '14:00') return '14:00';
   if (t === '15:00') return '15:00';
   return '';
@@ -1291,6 +1299,7 @@ function buildMinuteOption(p, prev) {
         if (!params || !params.length) return '';
         var i = params[0].dataIndex;
         var price = p.prices[i], avg = p.avgs[i], vol = p.vols[i], pct = p.pcts[i];
+        if (price == null) return '';
         var c = price >= prev ? UP : DOWN;
         var sign = pct >= 0 ? '+' : '';
         return '<div style="margin-bottom:3px;color:#8a919f">' + p.times[i] + '</div>' +
