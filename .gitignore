@@ -7,9 +7,6 @@ __pycache__/
 # PyInstaller 中间产物
 build/
 
-# 运行期 PID 文件
-server.pid
-
 # 系统
 .DS_Store
 Thumbs.db

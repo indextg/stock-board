@@ -64,9 +64,8 @@
    python -m pip install --user akshare
    ```
    安装成功后重启服务，右上角会显示 `AKShare x.x.x` 版本徽章，并启用实时个股新闻。
-3. 启动（三选一）：
-   - **无窗口启动（推荐）**：双击 `启动自选股.vbs`，不弹 cmd 黑框，自动启动服务并打开浏览器；停止服务双击 `停止自选股.vbs`。
-   - **传统启动（可见日志，便于排查）**：双击 `启动自选股.bat`
+3. 启动（二选一）：
+   - **Windows 一键启动**：双击 `启动自选股.bat`
    - **命令行启动**：`python start.py`
    - 默认监听 `http://127.0.0.1:8000/` 并自动打开浏览器（`NO_BROWSER=1` 可禁止自动弹窗；`LLM_API_KEY` / `LLM_BASE_URL` / `LLM_MODEL` 可预置默认模型）。
 
@@ -97,9 +96,7 @@ python .agents/skills/ashare-quant-advisor/scripts/diagnose_stock.py --positions
 ├── start.py           # 本地后端（静态服务 + /api/gold + /api/calendar + /api/intel + /api/notify + /api/ai/analyze）
 ├── echarts.min.js     # 本地离线 ECharts 运行时
 ├── icon.ico           # exe 图标
-├── 启动自选股.vbs      # 无窗口启动（不弹黑框）
-├── 停止自选股.vbs      # 无窗口停止服务
-├── 启动自选股.bat      # 传统启动（可见日志）
+├── 启动自选股.bat      # Windows 一键启动脚本
 ├── 打包exe.bat         # 打包为单文件 exe 的脚本
 ├── dist/自选股.exe     # 打包产物（免安装运行）
 ├── .agents/skills/ashare-quant-advisor/  # A 股多因子量化与多角色会诊 SKILL 技能包
