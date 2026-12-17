@@ -360,6 +360,21 @@ main { display: flex; gap: 16px; padding: 16px 22px; align-items: flex-start; }
         <label>API Key（未填写时仍可完整使用本地 6 维量化决策仪表盘与多角色规则会诊）</label>
         <input id="llmApiKey" type="password" placeholder="粘贴您的 API Key（本地 Ollama 可留空）" autocomplete="off">
       </div>
+      <div class="form-row" style="border-top:1px solid var(--border);padding-top:14px;margin-top:6px;">
+        <label style="display:flex;align-items:center;gap:8px;font-weight:700;">
+          <input type="checkbox" id="ntfEnable"> 🔔 钉钉行情提醒（持仓价触达关键点位自动推送）
+        </label>
+        <input id="ntfWebhook" type="text" placeholder="钉钉机器人 Webhook 地址（含 access_token）">
+        <input id="ntfSecret" type="password" placeholder="加签密钥 Secret（可选；若机器人用「自定义关键词」方式则留空）" autocomplete="off">
+        <div class="preset-row" style="margin-top:6px;">
+          <label style="font-weight:400;display:flex;align-items:center;gap:4px;"><input type="checkbox" id="ntfEv_sniper" checked> 狙击低吸点</label>
+          <label style="font-weight:400;display:flex;align-items:center;gap:4px;"><input type="checkbox" id="ntfEv_stop" checked> 止损位</label>
+          <label style="font-weight:400;display:flex;align-items:center;gap:4px;"><input type="checkbox" id="ntfEv_target" checked> 止盈目标</label>
+          <label style="font-weight:400;display:flex;align-items:center;gap:4px;"><input type="checkbox" id="ntfEv_t" checked> 做T区间</label>
+        </div>
+        <button type="button" class="btn-sec" id="ntfTestBtn" style="margin-top:8px;">🔔 测试推送</button>
+        <div class="form-hint">通知由本地服务转发到钉钉机器人，每类事件触发后 30 分钟内不重复推送。机器人需在「安全设置」选择「加签」并粘贴 Secret，或选择「自定义关键词」填「行情」。</div>
+      </div>
       <div id="llmTestMsg" class="form-hint" style="min-height:18px;font-weight:600;"></div>
     </div>
     <div class="modal-foot">
@@ -422,6 +437,12 @@ var POS_KEY = 'positions_v1';
 var posPending = null, posSearchSeq = 0, posSearchTimer = null;
 var quoteTimer = null, chartTimer = null, goldTimer = null, searchTimer = null, searchSeq = 0, tick = 0;
 var usdtCache = { ts: 0, price: null, pct: null };
+var notifyConfig = { enabled: false, webhook: '', secret: '', events: { sniper: true, stop: true, target: true, t: true } };
+var NOTIFY_KEY = 'notify_config_v1';
+var posLevels = {};
+var notifyFired = {};
+var NOTIFY_COOLDOWN = 30 * 60 * 1000;
+var monitorTimer = null;
 
 var $ = function(id){ return document.getElementById(id); };
 var searchInput = $('searchInput'), dropdown = $('searchDropdown');
@@ -2331,11 +2352,13 @@ function readLlmModalInputs() {
 }
 function openLlmModal() {
   syncLlmModalInputs();
+  syncNotifyInputs();
   $('llmTestMsg').textContent = '';
   $('llmModal').classList.add('show');
 }
 function initAdvisorUI() {
   loadLlmConfig();
+  loadNotifyConfig();
   updateAiStatusUI();
   checkServerStatus();
 
@@ -2367,6 +2390,8 @@ function initAdvisorUI() {
   $('llmSaveBtn').addEventListener('click', function() {
     readLlmModalInputs();
     saveLlmConfig();
+    readNotifyInputs();
+    saveNotifyConfig();
     $('llmModal').classList.remove('show');
     // 刷新已打开的决策面板（风控风格可能更新）
     Object.keys(cards).forEach(function(code) {
@@ -2382,6 +2407,16 @@ function initAdvisorUI() {
     $('llmTestMsg').textContent = '已清除本地保存的 API Key（本地多因子量化仪表盘仍可正常使用）。';
   });
 
+  $('ntfTestBtn').addEventListener('click', async function() {
+    readNotifyInputs();
+    saveNotifyConfig();
+    var msg = $('llmTestMsg');
+    if (!notifyConfig.webhook) { msg.style.color = 'var(--up)'; msg.textContent = '请先填写钉钉 Webhook 地址'; return; }
+    msg.style.color = 'var(--accent)'; msg.textContent = '正在发送测试通知…';
+    var r = await postNotify('测试通知', '### 📈 行情提醒\n\n这是一条测试消息，说明通知链路已打通。');
+    if (r.ok) { msg.style.color = 'var(--down)'; msg.textContent = '✅ 测试通知已发送，请查看钉钉'; }
+    else { msg.style.color = 'var(--up)'; msg.textContent = '❌ 发送失败：' + (r.errmsg || '未知错误'); }
+  });
   $('llmTestBtn').addEventListener('click', async function() {
     readLlmModalInputs();
     var msg = $('llmTestMsg');
@@ -2515,6 +2550,83 @@ async function refreshGold() {
   fetchCrypto();
 }
 
+/* ===== 持仓关键价位监控与钉钉通知 ===== */
+function loadNotifyConfig() {
+  try {
+    var s = JSON.parse(localStorage.getItem(NOTIFY_KEY));
+    if (s) {
+      notifyConfig.enabled = !!s.enabled;
+      notifyConfig.webhook = s.webhook || '';
+      notifyConfig.secret = s.secret || '';
+      if (s.events) notifyConfig.events = { sniper: !!s.events.sniper, stop: !!s.events.stop, target: !!s.events.target, t: !!s.events.t };
+    }
+  } catch(e) {}
+}
+function saveNotifyConfig() { localStorage.setItem(NOTIFY_KEY, JSON.stringify(notifyConfig)); }
+function syncNotifyInputs() {
+  $('ntfEnable').checked = !!notifyConfig.enabled;
+  $('ntfWebhook').value = notifyConfig.webhook || '';
+  $('ntfSecret').value = notifyConfig.secret || '';
+  ['sniper','stop','target','t'].forEach(function(k){ $('ntfEv_' + k).checked = !!notifyConfig.events[k]; });
+}
+function readNotifyInputs() {
+  notifyConfig.enabled = !!$('ntfEnable').checked;
+  notifyConfig.webhook = $('ntfWebhook').value.trim();
+  notifyConfig.secret = $('ntfSecret').value.trim();
+  ['sniper','stop','target','t'].forEach(function(k){ notifyConfig.events[k] = !!$('ntfEv_' + k).checked; });
+}
+async function postNotify(title, text) {
+  if (!notifyConfig.webhook) return { ok: false, errmsg: '未配置 Webhook 地址' };
+  try {
+    var resp = await fetch('/api/notify', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ webhook: notifyConfig.webhook, secret: notifyConfig.secret, title: title, text: text })
+    });
+    var j = await resp.json().catch(function(){ return {}; });
+    if (!resp.ok) return { ok: false, errmsg: (j && j.error) || ('HTTP ' + resp.status) };
+    if (j && j.dingtalk && j.dingtalk.errcode !== 0) return { ok: false, errmsg: j.dingtalk.errmsg || ('errcode ' + j.dingtalk.errcode) };
+    return { ok: true };
+  } catch(e) { return { ok: false, errmsg: e.message || String(e) }; }
+}
+function notifyCheckLevels(code, p, lv) {
+  var q = quotes[code];
+  if (!q || !isFinite(q.price) || q.price <= 0) return;
+  var price = q.price, ev = notifyConfig.events;
+  var cands = [];
+  if (ev.stop && price <= lv.stopLoss) cands.push({ key: 'stop', label: '触及/跌破止损位', val: lv.stopLoss, note: '风控减仓 / 严格止损' });
+  if (ev.target && price >= lv.target) cands.push({ key: 'target', label: '到达止盈目标位', val: lv.target, note: '分批止盈锁利' });
+  if (ev.sniper && price <= lv.sniper) cands.push({ key: 'sniper', label: '到达狙击低吸点', val: lv.sniper, note: '做T低吸 / 分批关注' });
+  if (ev.t && price >= lv.tLow && price <= lv.tHigh) cands.push({ key: 't', label: '进入日内做T区间', val: lv.tLow, note: '区间 ' + lv.tLow.toFixed(2) + ' ~ ' + lv.tHigh.toFixed(2) + ' 高抛低吸' });
+  for (var i = 0; i < cands.length; i++) {
+    var c = cands[i], k = code + '|' + c.key;
+    if (Date.now() - (notifyFired[k] || 0) < NOTIFY_COOLDOWN) continue;
+    notifyFired[k] = Date.now();
+    var name = p.name || p.code6;
+    var text = '### 📈 行情提醒\n\n' +
+      '- **股票**：' + name + '（' + p.code6 + '）\n' +
+      '- **现价**：' + price.toFixed(2) + '\n' +
+      '- **触发**：' + c.label + ' @ ' + c.val.toFixed(2) + '\n' +
+      '- **建议**：' + c.note + '\n' +
+      '- **时间**：' + new Date().toLocaleString('zh-CN', { hour12: false });
+    postNotify('行情提醒·' + name, text);
+    break;
+  }
+}
+async function monitorPositions() {
+  if (!notifyConfig.enabled || !notifyConfig.webhook || !positions.length) return;
+  for (var i = 0; i < positions.length; i++) {
+    var p = positions[i];
+    try {
+      await ensureKlinesForQuant(p.code);
+      var res = evaluateStockQuant(p.code);
+      if (res && res.levels) {
+        posLevels[p.code] = res.levels;
+        notifyCheckLevels(p.code, p, res.levels);
+      }
+    } catch(e) {}
+  }
+}
+
 /* ===== 轮询 ===== */
 function startPolling() {
   refreshQuotes();
@@ -2522,6 +2634,8 @@ function startPolling() {
   quoteTimer = setInterval(refreshQuotes, 5000);
   chartTimer = setInterval(refreshCharts, 30000);
   goldTimer = setInterval(refreshGold, 5000);
+  monitorTimer = setInterval(monitorPositions, 60000);
+  setTimeout(monitorPositions, 8000);
 }
 function refreshCharts() {
   tick++;

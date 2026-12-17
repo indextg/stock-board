@@ -1,7 +1,10 @@
 # -*- coding: utf-8 -*-
 """自选股看板本地服务端：静态托管 + 黄金代理 + A股多源量化/舆情聚合(AKShare增强) + 通用大模型代理。"""
+import base64
 import concurrent.futures
 import datetime
+import hashlib
+import hmac
 import http.server
 import json
 import os
@@ -654,6 +657,29 @@ def call_llm(payload):
 
 
 # ===== 5. HTTP 服务路由 =====
+def send_dingtalk(webhook, secret, title, text):
+    """转发钉钉群机器人 markdown 消息（支持加签）。"""
+    url = (webhook or "").strip()
+    if not url.startswith("https://oapi.dingtalk.com/robot/send"):
+        raise ValueError("非法的钉钉机器人 Webhook 地址")
+    if secret:
+        timestamp = str(round(time.time() * 1000))
+        string_to_sign = f"{timestamp}\n{secret}"
+        hmac_code = hmac.new(secret.encode("utf-8"), string_to_sign.encode("utf-8"), hashlib.sha256).digest()
+        sign = urllib.parse.quote_plus(base64.b64encode(hmac_code))
+        url = url + ("&" if "?" in url else "?") + f"timestamp={timestamp}&sign={sign}"
+    payload = json.dumps({
+        "msgtype": "markdown",
+        "markdown": {"title": title[:30], "text": text},
+    }, ensure_ascii=False).encode("utf-8")
+    req = urllib.request.Request(url, data=payload, headers={
+        "Content-Type": "application/json",
+        "User-Agent": UA,
+    })
+    resp = urllib.request.urlopen(req, timeout=8)
+    return json.loads(resp.read().decode("utf-8", "replace"))
+
+
 class ThreadingHTTPServer(socketserver.ThreadingMixIn, http.server.HTTPServer):
     daemon_threads = True
     allow_reuse_address = True
@@ -731,6 +757,24 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 })
             except Exception as e:
                 self._send_json(400, {"ok": False, "error": str(e)})
+            return
+
+        if parsed.path == "/api/notify":
+            try:
+                length = int(self.headers.get("Content-Length") or "0")
+                raw_body = self.rfile.read(length).decode("utf-8") if length > 0 else "{}"
+                payload = json.loads(raw_body)
+                webhook = payload.get("webhook") or ""
+                secret = payload.get("secret") or ""
+                title = payload.get("title") or "行情提醒"
+                text = payload.get("text") or ""
+                if not webhook or not text:
+                    self._send_json(400, {"ok": False, "error": "missing webhook or text"})
+                    return
+                res = send_dingtalk(webhook, secret, title, text)
+                self._send_json(200, {"ok": True, "dingtalk": res})
+            except Exception as e:
+                self._send_json(502, {"ok": False, "error": str(e)})
             return
 
         self._send_json(404, {"error": "not found"})
