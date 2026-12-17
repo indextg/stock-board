@@ -266,6 +266,14 @@ main { display: flex; gap: 16px; padding: 16px 22px; align-items: flex-start; }
 .mkt-add { cursor: pointer; display: inline-block; width: 18px; height: 18px; line-height: 18px; text-align: center; border-radius: 4px; font-size: 12px; color: #4a6cf7; margin-left: 4px; }
 .mkt-add:hover { background: #eef2ff; }
 .mkt-add.added { color: var(--down); cursor: default; }
+.mkt-detail-head { display: flex; align-items: center; gap: 10px; padding: 6px 2px 10px; flex-wrap: wrap; }
+.mkt-detail-title { font-size: 15px; }
+.mkt-detail-quote { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.mkt-detail-quote.up { color: var(--up); }
+.mkt-detail-quote.down { color: var(--down); }
+.mkt-detail-stats { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px 12px; margin-top: 10px; font-size: 12px; color: #525a68; }
+.mkt-detail-stats .s { display: flex; justify-content: space-between; }
+.mkt-detail-stats .s b { font-variant-numeric: tabular-nums; }
 
 .foot { color: var(--muted); font-size: 12px; text-align: center; padding: 12px 0 4px; }
 
@@ -441,13 +449,26 @@ main { display: flex; gap: 16px; padding: 16px 22px; align-items: flex-start; }
       <button class="modal-close" data-close="marketModal">×</button>
     </div>
     <div class="modal-body" id="mktBody">
-      <div class="mkt-tabs">
-        <button class="mkt-tab active" data-mtab="limitup">涨停池</button>
-        <button class="mkt-tab" data-mtab="limitdown">跌停池</button>
-        <button class="mkt-tab" data-mtab="break">炸板池</button>
-        <button class="mkt-tab" data-mtab="lhb">龙虎榜</button>
+      <div id="mktList">
+        <div class="mkt-tabs">
+          <button class="mkt-tab active" data-mtab="limitup">涨停池</button>
+          <button class="mkt-tab" data-mtab="limitdown">跌停池</button>
+          <button class="mkt-tab" data-mtab="break">炸板池</button>
+          <button class="mkt-tab" data-mtab="lhb">龙虎榜</button>
+        </div>
+        <div class="mkt-content" id="mktContent"><div class="adv-loading" style="padding:20px;text-align:center">加载中…</div></div>
       </div>
-      <div class="mkt-content" id="mktContent"><div class="adv-loading" style="padding:20px;text-align:center">加载中…</div></div>
+      <div id="mktDetail" style="display:none">
+        <div class="mkt-detail-head">
+          <button type="button" class="btn-sec" id="mktDetailBack">← 返回</button>
+          <span class="mkt-detail-title"><b id="mktDetailName">--</b> <span id="mktDetailCode" style="color:var(--muted)"></span></span>
+          <span id="mktDetailQuote" class="mkt-detail-quote">--</span>
+          <span style="flex:1"></span>
+          <button type="button" class="btn-sec" id="mktDetailFav">＋ 加入自选</button>
+        </div>
+        <div id="mktDetailChart" style="height:300px"></div>
+        <div id="mktDetailStats" class="mkt-detail-stats"></div>
+      </div>
     </div>
     <div class="modal-foot">
       <button type="button" class="btn-sec" id="mktRefreshBtn">🔄 刷新</button>
@@ -940,24 +961,21 @@ function mktStockHtml(it) {
 function bindMktActions(el) {
   el.querySelectorAll('.mkt-stock').forEach(function(s) {
     s.addEventListener('click', function() {
-      openCard(s.getAttribute('data-code'));
-      $('marketModal').classList.remove('show');
+      openMktDetail(s.getAttribute('data-code'), s.getAttribute('data-code6'), s.getAttribute('data-name'));
     });
   });
   el.querySelectorAll('.mkt-add').forEach(function(b) {
     b.addEventListener('click', function(e) {
       e.stopPropagation();
       var code = b.getAttribute('data-code');
-      if (favorites.some(function(f){ return f.code === code; })) {
-        openCard(code);
-        $('marketModal').classList.remove('show');
-      } else {
-        addFavorite({ code: code, code6: b.getAttribute('data-code6'), name: b.getAttribute('data-name') });
-        b.textContent = '✓';
-        b.classList.add('added');
-        b.title = '已在自选';
-        $('marketModal').classList.remove('show');
-      }
+      if (favorites.some(function(f){ return f.code === code; })) return;
+      favorites.push({ code: code, code6: b.getAttribute('data-code6'), name: b.getAttribute('data-name') });
+      saveFav();
+      renderFavList();
+      refreshQuotes();
+      b.textContent = '✓';
+      b.classList.add('added');
+      b.title = '已在自选';
     });
   });
 }
@@ -1040,8 +1058,77 @@ function renderMarket(el, key, data) {
     });
   }
 }
+/* ===== 市场弹窗内个股详情（分时图 + 行情 + 加入自选） ===== */
+var mktDetailCode = null, mktDetailChart = null;
+function openMktDetail(code, code6, name) {
+  mktDetailCode = code;
+  $('mktDetailName').textContent = name || '--';
+  $('mktDetailCode').textContent = code6 || '';
+  $('mktList').style.display = 'none';
+  $('mktDetail').style.display = 'block';
+  updateMktDetailFav(code);
+  renderMktDetailQuote(code);
+  renderMktDetailChart(code);
+}
+function closeMktDetail() {
+  mktDetailCode = null;
+  $('mktDetail').style.display = 'none';
+  $('mktList').style.display = '';
+}
+function updateMktDetailFav(code) {
+  var btn = $('mktDetailFav');
+  var added = favorites.some(function(f){ return f.code === code; });
+  btn.textContent = added ? '✓ 已在自选' : '＋ 加入自选';
+  btn.disabled = added;
+}
+function renderMktDetailQuote(code) {
+  var q = quotes[code];
+  var el = $('mktDetailQuote');
+  if (q && isFinite(q.price)) {
+    var up = q.pct >= 0;
+    el.className = 'mkt-detail-quote ' + (up ? 'up' : 'down');
+    el.textContent = q.price.toFixed(2) + '  ' + (q.pct > 0 ? '+' : '') + q.pct.toFixed(2) + '%';
+  } else {
+    el.className = 'mkt-detail-quote';
+    el.textContent = '--';
+  }
+  var stats = $('mktDetailStats');
+  if (q && isFinite(q.price)) {
+    var rows = [
+      ['今开', fmt(q.open)], ['最高', fmt(q.high)], ['最低', fmt(q.low)], ['昨收', fmt(q.prevClose)],
+      ['成交量', fmtVol(q.volume)], ['成交额', fmtMoneyYuan(q.amountWan * 10000)],
+      ['换手率', q.turnover != null ? q.turnover.toFixed(2) + '%' : '--'],
+      ['振幅', q.amplitude != null ? q.amplitude.toFixed(2) + '%' : '--'],
+      ['市盈率', q.pe != null && isFinite(q.pe) ? q.pe.toFixed(2) : '--'],
+      ['总市值', fmtMoneyYuan(q.totalCap * 1e8)],
+      ['流通市值', fmtMoneyYuan(q.floatCap * 1e8)],
+      ['量比', q.volRatio != null ? q.volRatio.toFixed(2) : '--']
+    ];
+    stats.innerHTML = rows.map(function(r){ return '<div class="s"><span>' + r[0] + '</span><b>' + r[1] + '</b></div>'; }).join('');
+  } else {
+    stats.innerHTML = '';
+  }
+}
+async function renderMktDetailChart(code) {
+  if (!mktDetailChart) {
+    mktDetailChart = echarts.init($('mktDetailChart'));
+    new ResizeObserver(function(){ if (mktDetailChart) mktDetailChart.resize(); }).observe($('mktDetailChart'));
+  }
+  var p = minuteCache[code];
+  if (!p || !p.times || !p.times.length) {
+    mktDetailChart.clear();
+    mktDetailChart.setOption({ title: { text: '加载分时…', left: 'center', top: 'middle', textStyle: { color: '#999', fontSize: 13 } } });
+    await loadMinute(code);
+    p = minuteCache[code];
+  }
+  if (p && p.times && p.times.length) {
+    mktDetailChart.setOption(buildMinuteOption(p, p.prev), true);
+  }
+  renderMktDetailQuote(code);
+}
 function openMarket() {
   $('marketModal').classList.add('show');
+  closeMktDetail();
   loadMarket();
 }
 
@@ -2833,6 +2920,16 @@ function initAdvisorUI() {
   $('openAiCfgBtn').addEventListener('click', openLlmModal);
   $('openMarketBtn').addEventListener('click', openMarket);
   $('mktRefreshBtn').addEventListener('click', function(){ mktCache = {}; loadMarket(); });
+  $('mktDetailBack').addEventListener('click', closeMktDetail);
+  $('mktDetailFav').addEventListener('click', function() {
+    if (!mktDetailCode) return;
+    if (favorites.some(function(f){ return f.code === mktDetailCode; })) return;
+    favorites.push({ code: mktDetailCode, code6: $('mktDetailCode').textContent, name: $('mktDetailName').textContent });
+    saveFav();
+    renderFavList();
+    refreshQuotes();
+    updateMktDetailFav(mktDetailCode);
+  });
   document.querySelectorAll('#marketModal .mkt-tab').forEach(function(b) {
     b.addEventListener('click', function() {
       document.querySelectorAll('#marketModal .mkt-tab').forEach(function(x){ x.classList.remove('active'); });
