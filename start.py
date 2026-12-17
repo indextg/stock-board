@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """自选股看板本地服务端：静态托管 + 黄金代理 + A股多源量化/舆情聚合(AKShare增强) + 通用大模型代理。"""
+import atexit
 import base64
 import concurrent.futures
 import datetime
@@ -18,6 +19,41 @@ import urllib.parse
 import urllib.request
 import webbrowser
 
+# —— 尽早初始化路径与 PID（akshare import 较慢，先写 PID 便于「停止自选股」随时可用）——
+PORT = int(os.environ.get("PORT", "8000"))
+if getattr(sys, "frozen", False):
+    # PyInstaller 打包后：静态资源(index.html/echarts.min.js)在 _MEIPASS 解压目录
+    _BASE = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+    _APP_DIR = os.path.dirname(sys.executable)
+else:
+    _BASE = os.path.dirname(os.path.abspath(__file__))
+    _APP_DIR = _BASE
+os.chdir(_BASE)
+
+# 无控制台模式（pythonw / exe --noconsole）下 stdout/stderr 为 None，print 会崩溃，重定向到空设备
+if sys.stdout is None:
+    sys.stdout = open(os.devnull, "w", encoding="utf-8")
+if sys.stderr is None:
+    sys.stderr = open(os.devnull, "w", encoding="utf-8")
+
+PID_FILE = os.path.join(_APP_DIR, "server.pid")
+try:
+    with open(PID_FILE, "w", encoding="utf-8") as _f:
+        _f.write(str(os.getpid()))
+except Exception:
+    pass
+
+
+def _cleanup_pid():
+    try:
+        if os.path.exists(PID_FILE):
+            os.remove(PID_FILE)
+    except Exception:
+        pass
+
+
+atexit.register(_cleanup_pid)
+
 try:
     import akshare as ak
     HAS_AKSHARE = True
@@ -26,14 +62,6 @@ except Exception:
     ak = None
     HAS_AKSHARE = False
     AK_VERSION = ""
-
-PORT = int(os.environ.get("PORT", "8000"))
-if getattr(sys, "frozen", False):
-    # PyInstaller 打包后：静态资源(index.html/echarts.min.js)在 _MEIPASS 解压目录
-    _BASE = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
-else:
-    _BASE = os.path.dirname(os.path.abspath(__file__))
-os.chdir(_BASE)
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
 
