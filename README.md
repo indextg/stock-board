@@ -43,6 +43,7 @@
 - **无需安装 Python**、无需任何依赖、无需注册或付费。
 - 首次运行若被 Windows SmartScreen 拦截，点「更多信息 → 仍要运行」即可。
 - 关闭弹出的黑色控制台窗口即停止服务。
+- **AKShare 说明**：exe 为轻量版，未内置 AKShare，右上角**不会显示 AKShare 版本徽章**，个股新闻走东方财富回退源（功能仍可用）。如需完整 AKShare 实时新闻增强，请改用下方「方式二」。
 
 ### 方式二：源码运行（开发者 / 有 Python 环境）
 1. 环境要求：**Python 3.9+**（Windows 安装时勾选 `Add python.exe to PATH`）。
@@ -50,6 +51,7 @@
    ```bash
    python -m pip install --user akshare
    ```
+   安装成功后重启服务，右上角会显示 `AKShare x.x.x` 版本徽章，并启用实时个股新闻。
 3. 启动（二选一）：
    - **Windows 一键启动**：双击 `启动自选股.bat`
    - **命令行启动**：`python start.py`
