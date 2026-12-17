@@ -31,11 +31,57 @@ PORT = int(os.environ.get("PORT", "8000"))
 if getattr(sys, "frozen", False):
     # PyInstaller 打包后：静态资源(index.html/echarts.min.js)在 _MEIPASS 解压目录
     _BASE = getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+    _APP_DIR = os.path.dirname(sys.executable)
 else:
     _BASE = os.path.dirname(os.path.abspath(__file__))
+    _APP_DIR = _BASE
 os.chdir(_BASE)
 
 UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36"
+
+# —— 同花顺官方金融数据（可选增强，需 API Key）——
+HITHINK_BASE = "https://fuyao.aicubes.cn/api"
+
+
+def _load_hithink_key():
+    key = os.environ.get("HITHINK_FINANCE_API_KEY", "").strip()
+    if key:
+        return key
+    try:
+        kf = os.path.join(_APP_DIR, "hx_key.txt")
+        if os.path.exists(kf):
+            with open(kf, "r", encoding="utf-8") as f:
+                return f.read().strip()
+    except Exception:
+        pass
+    return ""
+
+
+HITHINK_API_KEY = _load_hithink_key()
+
+
+def fetch_hithink(subpath, query=""):
+    """转发同花顺官方接口，返回 JSON dict；未配置 Key 或出错时返回带 code 的 dict。"""
+    if not HITHINK_API_KEY:
+        return {"code": -1, "message": "同花顺 API Key 未配置", "data": None}
+    url = HITHINK_BASE + subpath
+    if query:
+        url += "?" + query
+    req = urllib.request.Request(url, headers={
+        "X-api-key": HITHINK_API_KEY,
+        "User-Agent": UA,
+        "Accept": "application/json",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=20) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as e:
+        try:
+            return json.loads(e.read().decode("utf-8", "replace"))
+        except Exception:
+            return {"code": e.code, "message": str(e.reason), "data": None}
+    except Exception as e:
+        return {"code": -1, "message": str(e), "data": None}
 
 _CACHE_LOCK = threading.Lock()
 _INTEL_CACHE = {}  # code -> (expire_ts, data)
@@ -734,7 +780,16 @@ class Handler(http.server.SimpleHTTPRequestHandler):
                 "akshare": HAS_AKSHARE,
                 "akshare_version": AK_VERSION,
                 "env_llm_configured": bool(os.environ.get("LLM_API_KEY") or os.environ.get("LLM_BASE_URL")),
+                "hithink_configured": bool(HITHINK_API_KEY),
             })
+            return
+
+        if path.startswith("/api/hx/"):
+            subpath = "/" + path[len("/api/hx/"):]
+            try:
+                self._send_json(200, fetch_hithink(subpath, parsed.query))
+            except Exception as e:
+                self._send_json(502, {"error": str(e)})
             return
 
         if path == "/api/calendar":

@@ -10,3 +10,6 @@ build/
 # 系统
 .DS_Store
 Thumbs.db
+
+# 同花顺 API Key（敏感，勿提交）
+hx_key.txt

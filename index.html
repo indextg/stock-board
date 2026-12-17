@@ -685,7 +685,62 @@ function aggregateYear(monthRows) {
     return [y + '-12-31', String(o), String(c), String(h), String(l), String(v)];
   });
 }
+/* ===== 同花顺官方数据（可选增强，需后端 /api/hx 代理与 API Key） ===== */
+function toThscode(code) {
+  if (/^sh/i.test(code)) return code.slice(2) + '.SH';
+  if (/^sz/i.test(code)) return code.slice(2) + '.SZ';
+  if (/^bj/i.test(code)) return code.slice(2) + '.BJ';
+  return code;
+}
+function hxAggregateYear(rows) {
+  var byYear = {};
+  rows.forEach(function(r) {
+    var y = r.date.slice(0, 4);
+    (byYear[y] = byYear[y] || []).push(r);
+  });
+  return Object.keys(byYear).map(function(y) {
+    var rs = byYear[y];
+    var o = rs[0].o, c = rs[rs.length - 1].c;
+    var h = -Infinity, l = Infinity, v = 0, amount = 0;
+    rs.forEach(function(r) { h = Math.max(h, r.h); l = Math.min(l, r.l); v += r.v; amount += r.amount; });
+    return { date: y + '-12-31', o: o, c: c, h: h, l: l, v: v, amount: amount, amountExact: true };
+  });
+}
+async function loadKlineFromHx(code, period) {
+  try {
+    var interval = period === 'day' ? '1d' : period === 'week' ? '1w' : '1mo';
+    var years = period === 'day' ? 2 : period === 'week' ? 6 : 9;
+    var end = Date.now();
+    var start = end - years * 366 * 24 * 3600 * 1000;
+    var url = '/api/hx/a-share/prices/historical?thscode=' + encodeURIComponent(toThscode(code)) +
+      '&interval=' + interval + '&start=' + start + '&end=' + end + '&adjust=forward';
+    var resp = await fetch(url, { cache: 'no-store' });
+    if (!resp.ok) return null;
+    var j = await resp.json();
+    if (j.code !== 0 || !j.data || !j.data.item || !j.data.item.length) return null;
+    var rows = j.data.item.map(function(it) {
+      var d = new Date(it.date_ms);
+      return {
+        date: d.getFullYear() + '-' + d2(d.getMonth() + 1) + '-' + d2(d.getDate()),
+        o: it.open_price, c: it.close_price, h: it.high_price, l: it.low_price,
+        v: it.volume, amount: it.turnover, amountExact: true
+      };
+    });
+    if (period === 'year') rows = hxAggregateYear(rows);
+    return rows;
+  } catch(e) { return null; }
+}
 async function loadKline(code, period) {
+  // 日/周K 优先同花顺（精确成交额 + 官方复权）；月/年K 用腾讯（不受 10 年窗口限制，数据量更大）
+  var hxRows = (period === 'day' || period === 'week') ? await loadKlineFromHx(code, period) : null;
+  if (hxRows && hxRows.length) {
+    (klineCache[code] = klineCache[code] || {})[period] = hxRows;
+    if (cards[code] && cards[code].period === period) {
+      renderCard(code);
+      updateCardHeader(code);
+    }
+    return;
+  }
   try {
     var resp = await fetch('https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?param=' + code + ',' + KL_PARAM[period], { cache: 'no-store' });
     var j = await resp.json();
@@ -2644,6 +2699,21 @@ function isTradingDay(d) {
   return true;
 }
 async function loadTradeCalendar() {
+  try {
+    var resp = await fetch('/api/hx/a-share/calendar/trading-days', { cache: 'no-store' });
+    if (resp.ok) {
+      var j = await resp.json();
+      if (j && j.code === 0 && j.data && j.data.item && j.data.item.length) {
+        var m = {};
+        j.data.item.forEach(function(it) {
+          var s = String(it.date);
+          m[s.slice(0,4) + '-' + s.slice(4,6) + '-' + s.slice(6,8)] = true;
+        });
+        tradeDates = m;
+        return;
+      }
+    }
+  } catch(e) {}
   try {
     var resp = await fetch('/api/calendar', { cache: 'no-store' });
     if (!resp.ok) return;

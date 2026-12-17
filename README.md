@@ -74,6 +74,26 @@
 ### 自行打包 exe（可选）
 改完代码想重新生成 exe 时，双击 `打包exe.bat`（首次会自动安装 PyInstaller），产物输出到 `dist/自选股.exe`。
 
+## 同花顺官方数据（可选增强）
+
+已接入 [同花顺官方金融数据服务](https://github.com/Hithink-Tech-Org/Financial-API)（`fuyao.aicubes.cn`），配置 API Key 后自动增强数据质量：
+
+| 数据 | 无 Key（回退） | 有 Key（同花顺官方） |
+|---|---|---|
+| 日K / 周K | 腾讯（成交额估算，误差<1%） | **精确成交额 + 官方前复权** |
+| 交易日历 | akshare（未装则周末判断） | **官方交易日历** |
+
+### 配置方式（二选一）
+1. **本地文件**：在 `start.py` 同目录创建 `hx_key.txt`，内容为 API Key（已由 `.gitignore` 排除，不会提交到仓库）。
+2. **环境变量**：设置 `HITHINK_FINANCE_API_KEY`。
+
+API Key 申请：<https://fuyao.aicubes.cn/admin/>
+
+### 说明
+- Key 通过后端 `/api/hx/*` 代理转发，不出现在浏览器/前端代码中。
+- 未配置 Key 时自动回退现有免费数据源，功能不受影响。
+- 同花顺公开接口**不提供**分钟分时、资金流向、筹码形态（端内专用），故分时图仍使用腾讯数据源；月K/年K 因同花顺 10 年窗口限制，保留腾讯源以维持更长历史。
+
 ## 工作区 AI 量化投研技能包 (`SKILL.md`)
 
 项目已在 `.agents/skills/ashare-quant-advisor/` 内置专属投研技能包，后续在 AI 编辑器对话中可直接让助手对持仓进行复盘、拉取实时数据诊断或迭代量化因子：
