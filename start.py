@@ -443,6 +443,117 @@ def _fetch_lhb_seats(code6, trade_date):
     return {"date": trade_date, "buy": _fmt(buys), "sell": _fmt(sells)}
 
 
+def _fetch_lhb_hist(trade_date):
+    """按日期查龙虎榜历史：股票榜 + 营业部榜（东方财富 datacenter，支持历史日期）。"""
+    headers = {"User-Agent": UA, "Referer": "https://data.eastmoney.com/"}
+    flt = urllib.parse.quote(f"(TRADE_DATE='{trade_date}')")
+    base = "https://datacenter-web.eastmoney.com/api/data/v1/get?"
+
+    def _get_all(report, cols, sort):
+        rows = []
+        page = 1
+        while page <= 40:
+            url = (base + f"sortColumns={sort}&sortTypes=-1&pageSize=500&pageNumber={page}"
+                   f"&reportName={report}&columns={cols}&filter={flt}")
+            try:
+                req = urllib.request.Request(url, headers=headers)
+                j = json.loads(urllib.request.urlopen(req, timeout=8).read().decode("utf-8"))
+            except Exception:
+                break
+            result = j.get("result") or {}
+            data = result.get("data") or []
+            if not data:
+                break
+            rows.extend(data)
+            if page >= (result.get("pages") or 1):
+                break
+            page += 1
+        return rows
+
+    # 1) 股票榜（按 SECURITY_CODE 去重聚合）
+    stock_rows = _get_all(
+        "RPT_DAILYBILLBOARD_DETAILSNEW",
+        "SECURITY_CODE,SECURITY_NAME_ABBR,BILLBOARD_NET_AMT,BILLBOARD_BUY_AMT,BILLBOARD_SELL_AMT,CHANGE_RATE,EXPLAIN",
+        "BILLBOARD_NET_AMT")
+    stock_map, name_map = {}, {}
+    for r in stock_rows:
+        code = str(r.get("SECURITY_CODE") or "").strip()
+        if not code:
+            continue
+        name_map[code] = r.get("SECURITY_NAME_ABBR") or ""
+        agg = stock_map.get(code)
+        if agg is None:
+            agg = {"net": 0.0, "buy": 0.0, "sell": 0.0,
+                   "change_pct": _safe_float(r.get("CHANGE_RATE"), 0.0), "reasons": []}
+            stock_map[code] = agg
+        agg["net"] += _safe_float(r.get("BILLBOARD_NET_AMT"), 0.0) or 0.0
+        agg["buy"] += _safe_float(r.get("BILLBOARD_BUY_AMT"), 0.0) or 0.0
+        agg["sell"] += _safe_float(r.get("BILLBOARD_SELL_AMT"), 0.0) or 0.0
+        ex = (r.get("EXPLAIN") or "").strip()
+        if ex and ex not in agg["reasons"]:
+            agg["reasons"].append(ex)
+    stocks = []
+    for code, agg in stock_map.items():
+        stocks.append({
+            "code6": code, "name": name_map.get(code, ""),
+            "change_pct": agg["change_pct"],
+            "net": round(agg["net"], 2), "buy": round(agg["buy"], 2), "sell": round(agg["sell"], 2),
+            "reason": "；".join(agg["reasons"][:2]),
+        })
+    stocks.sort(key=lambda x: x["net"], reverse=True)
+
+    # 2) 营业部榜（按营业部聚合买卖净额）
+    dept_cols = "SECURITY_CODE,OPERATEDEPT_NAME,BUY,SELL"
+    buy_rows = _get_all("RPT_BILLBOARD_DAILYDETAILSBUY", dept_cols, "BUY")
+    sell_rows = _get_all("RPT_BILLBOARD_DAILYDETAILSSELL", dept_cols, "SELL")
+    dept_map = {}
+
+    def _acc(rows, key):
+        for r in rows:
+            name = (r.get("OPERATEDEPT_NAME") or "").strip()
+            code = str(r.get("SECURITY_CODE") or "").strip()
+            if not name:
+                continue
+            amt = _safe_float(r.get(key), 0.0) or 0.0
+            d = dept_map.get(name)
+            if d is None:
+                d = {"name": name, "BUY": 0.0, "SELL": 0.0, "sm": {}}
+                dept_map[name] = d
+            d[key] += amt
+            if code:
+                sc = d["sm"].get(code)
+                if sc is None:
+                    sc = {"BUY": 0.0, "SELL": 0.0}
+                    d["sm"][code] = sc
+                sc[key] += amt
+
+    _acc(buy_rows, "BUY")
+    _acc(sell_rows, "SELL")
+
+    depts = []
+    for name, d in dept_map.items():
+        net = d["BUY"] - d["SELL"]
+        if abs(net) < 1:
+            continue
+        st = []
+        for code, sc in d["sm"].items():
+            snet = sc["BUY"] - sc["SELL"]
+            if abs(snet) < 1:
+                continue
+            st.append({"code6": code, "name": name_map.get(code, code), "net": round(snet, 2)})
+        st.sort(key=lambda x: x["net"], reverse=True)
+        depts.append({"name": name, "net": round(net, 2), "stocks": st[:15]})
+    depts.sort(key=lambda x: x["net"], reverse=True)
+
+    return {
+        "date": trade_date,
+        "stocks": stocks,
+        "depts": depts[:50],
+        "stock_count": len(stocks),
+        "dept_count": len(depts),
+    }
+
+
 def _fetch_news(code6, name=""):
     # 优先使用 AKShare 的 stock_news_em
     if HAS_AKSHARE:
@@ -850,6 +961,18 @@ class Handler(http.server.SimpleHTTPRequestHandler):
             try:
                 seats = _fetch_lhb_seats(code, date)
                 self._send_json(200, seats if seats is not None else {"date": date, "buy": [], "sell": []})
+            except Exception as e:
+                self._send_json(502, {"error": str(e)})
+            return
+
+        if path == "/api/lhb-hist":
+            date = (qs.get("date") or [""])[0]
+            if not date:
+                self._send_json(400, {"error": "missing date"})
+                return
+            try:
+                hist = _fetch_lhb_hist(date)
+                self._send_json(200, hist)
             except Exception as e:
                 self._send_json(502, {"error": str(e)})
             return

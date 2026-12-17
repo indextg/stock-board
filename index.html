@@ -277,6 +277,11 @@ main { display: flex; gap: 16px; padding: 16px 22px; align-items: flex-start; }
 .hm-date { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 8px 12px; margin-bottom: 2px; border-radius: 8px; background: linear-gradient(90deg, #fdeaea, #fff7f7); border: 1px solid #f8d7d7; font-size: 12.5px; color: #b42323; }
 .hm-date b { font-size: 14px; font-weight: 700; }
 .hm-date .hm-date-stale { font-size: 11px; color: #e08700; background: #fff4e0; border-radius: 4px; padding: 1px 6px; white-space: nowrap; }
+.mkt-date-picker { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; font-size: 12px; color: var(--muted); }
+.mkt-date-picker input[type=date] { padding: 4px 6px; border: 1px solid var(--border); border-radius: 6px; font-size: 12px; color: var(--text); background: var(--surface); }
+.mkt-hist-latest { border: 1px solid var(--border); background: none; color: var(--accent); font-size: 12px; padding: 4px 10px; border-radius: 6px; cursor: pointer; }
+.mkt-hist-latest:hover { background: #eef3ff; }
+.mkt-hist-note { font-size: 11px; color: var(--muted); }
 .hm-list { display: flex; flex-direction: column; gap: 8px; }
 .hm-card { border: 1px solid var(--border); border-radius: 8px; overflow: hidden; }
 .hm-head { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background: #f8f9fc; border-bottom: 1px solid var(--border); }
@@ -910,6 +915,7 @@ function fmtMoneyYuan(v) {
 }
 
 var mktTab = 'limitup';
+var mktHistDate = null;  // 龙虎榜/游资榜历史日期（null=最新）
 var mktCache = {};
 var lhbDetailCache = {};
 async function fetchLhbDetail(thscode) {
@@ -984,6 +990,10 @@ async function loadMarket() {
   if (!el) return;
   el.innerHTML = '<div class="adv-loading" style="padding:20px;text-align:center">加载中…</div>';
   var key = mktTab;
+  if ((key === 'lhb' || key === 'hotmoney') && mktHistDate) {
+    await loadLhbHist(el, key, mktHistDate);
+    return;
+  }
   if (mktCache[key]) { renderMarket(el, key, mktCache[key]); return; }
   var data = null;
   if (key === 'lhb') {
@@ -999,6 +1009,64 @@ async function loadMarket() {
   mktCache[key] = data;
   renderMarket(el, key, data);
 }
+
+async function loadLhbHist(el, key, date) {
+  var ck = key + '-' + date;
+  if (mktCache[ck]) { renderLhbHist(el, key, mktCache[ck]); return; }
+  try {
+    var resp = await fetch('/api/lhb-hist?date=' + encodeURIComponent(date));
+    var data = await resp.json();
+    if (!data || data.error || !data.stocks || !data.stocks.length) {
+      el.innerHTML = '<div class="mkt-note">该日期无龙虎榜数据（非交易日或数据未发布）。</div>';
+      return;
+    }
+    mktCache[ck] = data;
+    renderLhbHist(el, key, data);
+  } catch (e) {
+    el.innerHTML = '<div class="mkt-note">历史数据加载失败：' + esc(e.message || '') + '</div>';
+  }
+}
+
+function renderLhbHist(el, key, data) {
+  var html = '';
+  if (key === 'lhb') {
+    var rows = data.stocks || [];
+    html = mktDateBar(data.date, 'trade') + mktDatePickerHtml(key, data.date) +
+      '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>净买入</th><th>买入</th><th>卖出</th><th>上榜原因</th></tr></thead><tbody>';
+    rows.forEach(function(s) {
+      var code = mktCodeOf(s.code6);
+      var added = favorites.some(function(f){ return f.code === code; });
+      html += '<tr><td><b><span class="mkt-stock" data-code="' + esc(code) + '" data-code6="' + esc(s.code6) + '" data-name="' + esc(s.name) + '" title="点击查看分时图">' + esc(s.name) + '</span></b> ' +
+        '<span style="color:var(--muted)">' + esc(s.code6) + '</span>' +
+        '<span class="mkt-add' + (added ? ' added' : '') + '" data-code="' + esc(code) + '" data-code6="' + esc(s.code6) + '" data-name="' + esc(s.name) + '" title="' + (added ? '已在自选' : '加入自选') + '">' + (added ? '✓' : '＋') + '</span></td>' +
+        '<td class="' + (s.change_pct >= 0 ? 'up' : 'down') + '">' + (s.change_pct != null ? s.change_pct.toFixed(2) + '%' : '--') + '</td>' +
+        '<td>' + fmtMoneyYuan(s.net) + '</td>' +
+        '<td>' + fmtMoneyYuan(s.buy) + '</td>' +
+        '<td>' + fmtMoneyYuan(s.sell) + '</td>' +
+        '<td style="white-space:normal;max-width:220px">' + esc(s.reason || '') + '</td></tr>';
+    });
+    html += '</tbody></table><div class="mkt-note">' + esc(data.date) + ' · 共 ' + rows.length + ' 只上榜（东方财富历史数据）</div>';
+  } else if (key === 'hotmoney') {
+    var depts = data.depts || [];
+    html = mktDateBar(data.date, 'trade') + mktDatePickerHtml(key, data.date) + '<div class="hm-list">';
+    depts.forEach(function(d) {
+      var tCls = d.net >= 0 ? 'up' : 'down';
+      html += '<div class="hm-card"><div class="hm-head"><span class="hm-name">' + esc(d.name) + '</span><span class="hm-total ' + tCls + '">' + fmtMoneyYuan(d.net) + '</span></div><div class="hm-rows">';
+      (d.stocks || []).forEach(function(r) {
+        var net = r.net;
+        var cls = net >= 0 ? 'up' : 'down';
+        var label = net >= 0 ? '净买' : '净卖';
+        html += '<div class="hm-row"><span class="hm-stock">' + esc(r.name) + '</span><span class="hm-amt ' + cls + '">' + label + ' ' + fmtMoneyYuan(Math.abs(net)) + '</span></div>';
+      });
+      html += '</div></div>';
+    });
+    html += '</div><div class="mkt-note">' + esc(data.date) + ' · 共 ' + depts.length + ' 个营业部 · 红净买 / 绿净卖（东方财富历史数据，按营业部维度）</div>';
+  }
+  el.innerHTML = html;
+  bindMktActions(el);
+  bindMktDatePicker(el, key);
+}
+
 function fmtTradeDate(d) {
   if (!d) return '';
   var s = String(d).replace(/[-/.]/g, '');
@@ -1023,6 +1091,30 @@ function mktDateBar(dateStr, mode) {
     else html += '<span>最新交易日</span>';
   }
   return html + '</div>';
+}
+function mktDatePickerHtml(key, curDate) {
+  return '<div class="mkt-date-picker"><span>📆 历史日期</span>' +
+    '<input type="date" class="mkt-hist-input" value="' + esc(curDate || '') + '" max="' + (new Date().getFullYear() + 1) + '-12-31">' +
+    '<button class="mkt-hist-latest" type="button">最新</button>' +
+    (key === 'hotmoney' ? '<span class="mkt-hist-note">（历史按营业部维度，游资绰号仅最新一日）</span>' : '') +
+    '</div>';
+}
+function bindMktDatePicker(el, key) {
+  var input = el.querySelector('.mkt-hist-input');
+  var latestBtn = el.querySelector('.mkt-hist-latest');
+  if (input) {
+    input.addEventListener('change', function() {
+      mktHistDate = input.value || null;
+      loadMarket();
+    });
+  }
+  if (latestBtn) {
+    latestBtn.addEventListener('click', function() {
+      mktHistDate = null;
+      if (input) input.value = '';
+      loadMarket();
+    });
+  }
 }
 function mktCodeOf(ticker) { return marketOf(String(ticker)) + ticker; }
 function mktStockHtml(it) {
@@ -1059,7 +1151,7 @@ function renderMarket(el, key, data) {
   if (key === 'lhb') {
     var rows = (data.stock_items || []).slice(0, 100);
     if (!rows.length) { el.innerHTML = '<div class="mkt-note">暂无龙虎榜数据（非交易日或数据未生成）。</div>'; return; }
-    html = mktDateBar(fmtTradeDate(data.trade_date), 'trade') + '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>净买入</th><th>净买占比</th><th>人气</th><th>机构净买</th><th>席位</th></tr></thead><tbody>';
+    html = mktDateBar(fmtTradeDate(data.trade_date), 'trade') + mktDatePickerHtml(key, '') + '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>净买入</th><th>净买占比</th><th>人气</th><th>机构净买</th><th>席位</th></tr></thead><tbody>';
     rows.forEach(function(it) {
       html += '<tr>' + mktStockHtml(it) +
         '<td class="' + (it.change >= 0 ? 'up' : 'down') + '">' + (it.change * 100).toFixed(2) + '%</td>' +
@@ -1110,7 +1202,7 @@ function renderMarket(el, key, data) {
   } else if (key === 'hotmoney') {
     var hm = data.hot_money_items || [];
     if (!hm.length) { el.innerHTML = '<div class="mkt-note">暂无游资榜数据（非交易日或数据未生成）。</div>'; return; }
-    html = mktDateBar(fmtTradeDate(data.trade_date), 'trade');
+    html = mktDateBar(fmtTradeDate(data.trade_date), 'trade') + mktDatePickerHtml(key, '');
     html += '<div class="hm-list">';
     hm.forEach(function(h) {
       var tCls = h.buying >= 0 ? 'up' : 'down';
@@ -1127,6 +1219,7 @@ function renderMarket(el, key, data) {
   }
   el.innerHTML = html;
   bindMktActions(el);
+  if (key === 'lhb' || key === 'hotmoney') bindMktDatePicker(el, key);
   if (key === 'lhb') {
     el.querySelectorAll('.lhb-seat-btn').forEach(function(btn) {
       btn.addEventListener('click', async function() {
@@ -3030,6 +3123,7 @@ function initAdvisorUI() {
       document.querySelectorAll('#marketModal .mkt-tab').forEach(function(x){ x.classList.remove('active'); });
       b.classList.add('active');
       mktTab = b.dataset.mtab;
+      mktHistDate = null;
       loadMarket();
     });
   });
