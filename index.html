@@ -1027,12 +1027,30 @@ async function loadLhbHist(el, key, date) {
   }
 }
 
+async function fetchLhbSeatsDirect(code6, date) {
+  try {
+    var resp = await fetch('/api/lhb-seats?code=' + code6 + '&date=' + encodeURIComponent(date));
+    return await resp.json();
+  } catch (e) { return { buy: [], sell: [] }; }
+}
+function renderSeatsOnlyHtml(seats, date) {
+  var buys = (seats && seats.buy) || [];
+  var sells = (seats && seats.sell) || [];
+  if (!buys.length && !sells.length) return '<div class="mkt-note">' + esc(date || '') + ' 该股无席位明细（未上榜或数据未生成）。</div>';
+  var html = '<div class="lhb-seat-title">🐉 席位明细（' + esc(date || '') + '）</div>';
+  html += '<div class="lhb-seat-grid"><div><div class="lhb-seat-head buy">🔴 买入前' + buys.length + '席位</div>';
+  buys.forEach(function(x, i) { html += seatRowHtml(x.name, x.buy, x.sell, i, true, true); });
+  html += '</div><div><div class="lhb-seat-head sell">🟢 卖出席位</div>';
+  sells.forEach(function(x, i) { html += seatRowHtml(x.name, x.buy, x.sell, i, false, true); });
+  html += '</div></div>';
+  return html;
+}
 function renderLhbHist(el, key, data) {
   var html = '';
   if (key === 'lhb') {
     var rows = data.stocks || [];
     html = mktDateBar(data.date, 'trade') + mktDatePickerHtml(key, data.date) +
-      '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>净买入</th><th>买入</th><th>卖出</th><th>上榜原因</th></tr></thead><tbody>';
+      '<table class="mkt-table"><thead><tr><th>股票</th><th>涨跌幅</th><th>净买入</th><th>买入</th><th>卖出</th><th>上榜原因</th><th>席位</th></tr></thead><tbody>';
     rows.forEach(function(s) {
       var code = mktCodeOf(s.code6);
       var added = favorites.some(function(f){ return f.code === code; });
@@ -1043,9 +1061,10 @@ function renderLhbHist(el, key, data) {
         '<td>' + fmtMoneyYuan(s.net) + '</td>' +
         '<td>' + fmtMoneyYuan(s.buy) + '</td>' +
         '<td>' + fmtMoneyYuan(s.sell) + '</td>' +
-        '<td style="white-space:normal;max-width:220px">' + esc(s.reason || '') + '</td></tr>';
+        '<td style="white-space:normal;max-width:220px">' + esc(s.reason || '') + '</td>' +
+        '<td><span class="lhb-seat-btn" data-lhb6="' + esc(s.code6) + '" data-lhbdate="' + esc(data.date) + '">👁 查看</span></td></tr>';
     });
-    html += '</tbody></table><div class="mkt-note">' + esc(data.date) + ' · 共 ' + rows.length + ' 只上榜（东方财富历史数据）</div>';
+    html += '</tbody></table><div class="mkt-note">' + esc(data.date) + ' · 共 ' + rows.length + ' 只上榜（东方财富历史数据）· 点「查看」展开买卖席位</div>';
   } else if (key === 'hotmoney') {
     var depts = data.depts || [];
     html = mktDateBar(data.date, 'trade') + mktDatePickerHtml(key, data.date) + '<div class="hm-list">';
@@ -1065,6 +1084,29 @@ function renderLhbHist(el, key, data) {
   el.innerHTML = html;
   bindMktActions(el);
   bindMktDatePicker(el, key);
+  if (key === 'lhb') {
+    el.querySelectorAll('.lhb-seat-btn').forEach(function(btn) {
+      btn.addEventListener('click', async function() {
+        var tr = btn.closest('tr');
+        var next = tr.nextElementSibling;
+        if (next && next.classList.contains('lhb-detail-row')) { next.remove(); btn.textContent = '👁 查看'; return; }
+        var code6 = btn.getAttribute('data-lhb6');
+        var date = btn.getAttribute('data-lhbdate');
+        btn.textContent = '加载中…';
+        var seats = await fetchLhbSeatsDirect(code6, date);
+        btn.textContent = '👁 收起';
+        var detailRow = document.createElement('tr');
+        detailRow.className = 'lhb-detail-row';
+        var td = document.createElement('td');
+        td.colSpan = 7;
+        td.style.whiteSpace = 'normal';
+        td.style.background = '#fafbfe';
+        td.innerHTML = renderSeatsOnlyHtml(seats, date);
+        detailRow.appendChild(td);
+        tr.after(detailRow);
+      });
+    });
+  }
 }
 
 function fmtTradeDate(d) {
@@ -1087,7 +1129,7 @@ function mktDateBar(dateStr, mode) {
   } else {
     var _n = new Date();
     var todayStr = _n.getFullYear() + '-' + String(_n.getMonth() + 1).padStart(2, '0') + '-' + String(_n.getDate()).padStart(2, '0');
-    if (dateStr && dateStr.slice(0, 10) !== todayStr) html += '<span class="hm-date-stale">⚠ 非今日，数据可能未更新</span>';
+    if (dateStr && dateStr.slice(0, 10) !== todayStr) html += '<span class="hm-date-stale">⚠ 数据滞后，可切换历史日期查看最新</span>';
     else html += '<span>最新交易日</span>';
   }
   return html + '</div>';
