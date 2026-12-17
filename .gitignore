@@ -1,0 +1,12 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.spec
+
+# PyInstaller 中间产物
+build/
+
+# 系统
+.DS_Store
+Thumbs.db
