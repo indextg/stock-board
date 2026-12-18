@@ -737,8 +737,10 @@ function parseMinute(code, stock) {
     if (p.length < 3) return;
     var tm = p[0];
     if (tm > '1500') return; // 去掉收盘后尾盘集合竞价数据
+    var price = parseFloat(p[1]);
+    if (!isFinite(price) || price <= 0) return; // 过滤异常价格（0/负数，避免拉平Y轴）
     byTime[tm.slice(0,2) + ':' + tm.slice(2)] = {
-      price: parseFloat(p[1]), cumVol: parseFloat(p[2]),
+      price: price, cumVol: parseFloat(p[2]),
       cumAmt: p.length >= 4 ? parseFloat(p[3]) : NaN
     };
   });
@@ -1490,9 +1492,9 @@ function pickTimeLabel(t, i) {
 function buildMinuteOption(p, prev) {
   var n = p.times.length;
   var all = p.prices.concat(p.avgs);
-  if (isFinite(prev)) all.push(prev);
+  if (isFinite(prev) && prev > 0) all.push(prev);
   var pMin = Infinity, pMax = -Infinity;
-  all.forEach(function(v){ if (isFinite(v)) { if (v < pMin) pMin = v; if (v > pMax) pMax = v; } });
+  all.forEach(function(v){ if (isFinite(v) && v > 0) { if (v < pMin) pMin = v; if (v > pMax) pMax = v; } });
   if (!isFinite(pMin)) pMin = 0;
   if (!isFinite(pMax)) pMax = 0;
   if (pMin === pMax) { pMin -= 0.01; pMax += 0.01; }
