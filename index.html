@@ -729,6 +729,7 @@ function parseMinute(code, stock) {
   var qt = (stock.qt && stock.qt[code]) || [];
   var prev = qt.length ? +qt[4] : NaN;
   var rows = (stock.data && stock.data.data) || [];
+  var isIdx = isIndex(code);
   // 全天固定时间轴（09:30–11:30 + 13:00–15:00），走势线随时间从左到右实时推进
   var labels = minuteTimeLabels();
   var byTime = {};
@@ -751,7 +752,8 @@ function parseMinute(code, stock) {
     var d = byTime[t];
     if (!d) { prices.push(null); avgs.push(null); vols.push(null); pcts.push(null); return; }
     prices.push(d.price);
-    avgs.push(d.cumVol > 0 && isFinite(d.cumAmt) ? +(d.cumAmt / (d.cumVol * 100)).toFixed(2) : d.price);
+    // 指数无“均价”概念（点位≠股价），成交量/额换算均价会得到错误量纲，故指数不画均价线
+    avgs.push(isIdx ? null : (d.cumVol > 0 && isFinite(d.cumAmt) ? +(d.cumAmt / (d.cumVol * 100)).toFixed(2) : d.price));
     vols.push(lastCumVol ? Math.max(0, d.cumVol - lastCumVol) : d.cumVol);
     pcts.push(isFinite(prev) && prev ? (d.price - prev) / prev * 100 : 0);
     lastCumVol = d.cumVol;
@@ -1525,9 +1527,10 @@ function buildMinuteOption(p, prev) {
         if (price == null) return '';
         var c = price >= prev ? UP : DOWN;
         var sign = pct >= 0 ? '+' : '';
+        var avgHtml = avg != null ? '<div>均价&nbsp;<b style="color:#f5a623">' + avg.toFixed(2) + '</b></div>' : '';
         return '<div style="margin-bottom:3px;color:#8a919f">' + p.times[i] + '</div>' +
           '<div>价格&nbsp;<b style="color:' + c + '">' + price.toFixed(2) + '</b>&nbsp;&nbsp;<span style="color:' + c + '">' + sign + pct.toFixed(2) + '%</span></div>' +
-          '<div>均价&nbsp;<b style="color:#f5a623">' + avg.toFixed(2) + '</b></div>' +
+          avgHtml +
           '<div>成交量&nbsp;' + fmtVol(vol) + '</div>';
       }
     },
